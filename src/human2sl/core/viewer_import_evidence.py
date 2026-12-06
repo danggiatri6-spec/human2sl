@@ -45,7 +45,7 @@ def build_viewer_import_evidence(
     *,
     viewer_build: str = "unspecified",
 ) -> dict[str, Any]:
-    """Compare DAE controller count with Viewer logs and produce a local report."""
+    """Compare DAE controllers with Viewer model and importer diagnostics."""
     dae = Path(dae_path)
     viewer_log = Path(viewer_log_path)
     importer_log = Path(importer_log_path)
@@ -64,37 +64,65 @@ def build_viewer_import_evidence(
 
     model_names = re.findall(r"^Model name:\s*(.+)$", importer_text, re.MULTILINE)
     skin_weight_counts = [
-        int(value) for value in re.findall(r"^Skin Weights count:\s*(\d+)\s*$", importer_text, re.MULTILINE)
+        int(value)
+        for value in re.findall(
+            r"^Skin Weights count:\s*(\d+)\s*$", importer_text, re.MULTILINE
+        )
     ]
-    position_sections = len(re.findall(r"^Positions for model:", importer_text, re.MULTILINE))
-    weight_sections = len(re.findall(r"^Weights for model:", importer_text, re.MULTILINE))
-    fatal_matches = sorted({
-        marker
-        for marker in FATAL_MARKERS
-        if marker.casefold() in (viewer_text + "\n" + importer_text).casefold()
-    })
+    position_sections = len(
+        re.findall(r"^Positions for model:", importer_text, re.MULTILINE)
+    )
+    weight_sections = len(
+        re.findall(r"^Weights for model:", importer_text, re.MULTILINE)
+    )
+    import_line = re.search(r"^Importing:\s*(.+)$", importer_text, re.MULTILINE)
+    imported_path = import_line.group(1).strip() if import_line else None
+    imported_name_matches_dae = (
+        imported_path is not None
+        and Path(imported_path.replace("\\", "/")).name.casefold() == dae.name.casefold()
+    )
 
+    # LLModelLoader::dumpDebugData() caps detailed face/position/weight output
+    # at five models when ImporterDebugMode=2. The summary above is not capped.
+    expected_debug_sections = min(controller_count, 5)
+    debug_dump_truncated = "Too many models, stopping at 5." in importer_text
+
+    fatal_matches = sorted(
+        {
+            marker
+            for marker in FATAL_MARKERS
+            if marker.casefold() in (viewer_text + "\n" + importer_text).casefold()
+        }
+    )
     viewer_parser_log_present = (
         "Collada Importer Version:" in viewer_text
         and "Dae version" in viewer_text
     )
-    model_count_matches_dae = controller_count > 0 and len(model_names) == controller_count
+    model_count_matches_dae = (
+        controller_count > 0 and len(model_names) == controller_count
+    )
     skin_weights_present = (
         len(skin_weight_counts) == len(model_names)
         and bool(skin_weight_counts)
         and all(count > 0 for count in skin_weight_counts)
     )
-    debug_geometry_dump_present = position_sections > 0 and weight_sections > 0
+    debug_geometry_dump_present = (
+        expected_debug_sections > 0
+        and position_sections >= expected_debug_sections
+        and weight_sections >= expected_debug_sections
+        and (controller_count <= 5 or debug_dump_truncated)
+    )
     no_fatal_importer_errors = not fatal_matches
     checks = {
         "viewer_parser_log_present": viewer_parser_log_present,
         "model_count_matches_dae": model_count_matches_dae,
+        "imported_dae_name_matches_input": imported_name_matches_dae,
         "skin_weights_present_for_every_model": skin_weights_present,
         "debug_geometry_dump_present": debug_geometry_dump_present,
         "no_fatal_importer_errors": no_fatal_importer_errors,
     }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "viewer_build": viewer_build,
         "dae_file": dae.name,
         "dae_sha256": _sha256(dae),
@@ -105,9 +133,13 @@ def build_viewer_import_evidence(
         "dae_controller_count": controller_count,
         "viewer_model_count": len(model_names),
         "model_names": model_names,
+        "imported_dae_path": imported_path,
+        "imported_dae_name_matches_input": imported_name_matches_dae,
         "skin_weights_counts": skin_weight_counts,
         "debug_position_sections": position_sections,
         "debug_weight_sections": weight_sections,
+        "expected_debug_sections": expected_debug_sections,
+        "debug_dump_truncated_at_five_models": debug_dump_truncated,
         "fatal_markers": fatal_matches,
         "checks": checks,
         "viewer_import_log_checks_passed": all(checks.values()),
@@ -137,7 +169,9 @@ def main() -> int:
         viewer_build=args.viewer_build,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.output.write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["viewer_import_log_checks_passed"] else 1
 
