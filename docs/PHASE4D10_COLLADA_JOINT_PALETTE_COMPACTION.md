@@ -35,6 +35,16 @@ Second Life per-mesh skin-joint limit despite a mesh using only a subset.
 - exactly 110 joints accepted and 111 rejected;
 - empty positive-influence data, duplicate names, and invalid indices.
 
+## Real-region export validation
+
+The pinned-asset Head/Upper/Lower integration test now continues beyond compaction:
+- exports each official SL region mesh to a real COLLADA 1.4.1 file using the transferred MakeHuman weights and official Bento skeleton;
+- parses the generated DAE and validates its geometry and visual-scene structure;
+- checks the exported JOINT array count against the compact palette and the 110-joint ceiling;
+- writes per-region export manifests into the CI diagnostics artifact, explicitly marking Viewer upload verification as false.
+
+This proves that the real-asset conversion pipeline can emit structurally valid COLLADA files. It is not proof that Second Life Viewer accepts or deforms them correctly.
+
 ## Acceptance boundary
 
 This phase validates the CPU-side palette compaction and its exporter
