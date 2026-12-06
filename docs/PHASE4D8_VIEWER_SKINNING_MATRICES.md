@@ -26,3 +26,7 @@ This phase implements and unit-tests the classic LLM matrix/palette data path; i
 Do not recalibrate Phase 4D.6 geometric distance thresholds from these results. Next: parse actual official Head/Upper/Lower LLM skin palettes and weights, export matrix/palette diagnostics, compare bind-pose deformation invariance, and validate the exact shader/software skinning path.
 
 Primary references: https://megapahit.org/viewer.git/tree/indra/llappearance/llavatarjointmesh.cpp ; https://megapahit.org/viewer.git/tree/indra/newview/llviewerjointmesh.cpp ; https://megapahit.org/viewer.git/tree/indra/llappearance/llavatarappearance.cpp ; https://wiki.secondlife.com/wiki/Avatar_Appearance
+
+## Real-asset coordinate-frame finding
+
+The first official Head/Upper/Lower diagnostics show each LLM mesh-node object transform translating +9.0 on its Y axis. Applying that transform directly to the mesh vertices places the transformed bounds around Y=8.1–9.8, while the parsed Bento joint-origin bounds are approximately Y=-0.807–0.807. This proves that the LLM mesh-node transform cannot simply be treated as an SL_Z_UP skeleton-world transform. The audit now reports raw LLM vertex bounds and mesh-node-transformed bounds separately and marks the transform frame as unreconciled. Do not feed the transformed bounds into the geometric distance resolver until the Viewer root/mesh coordinate-frame relationship and any unit/basis conversion are reproduced.
