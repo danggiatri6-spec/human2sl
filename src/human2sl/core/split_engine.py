@@ -40,7 +40,7 @@ class HeadBodySplitResult:
 
 
 def _detect_neck_y(mesh: MeshData) -> float:
-    """Detect anatomical neck constriction height from central-column cross-sections."""
+    """Detect anatomical neck constriction height via front-to-back depth minimum."""
     bmin, bmax = mesh.bounding_box()
     height = float(bmax[1] - bmin[1])
     if height <= 1e-6:
@@ -48,14 +48,19 @@ def _detect_neck_y(mesh: MeshData) -> float:
 
     pos = mesh.positions
     center_x = float((bmin[0] + bmax[0]) * 0.5)
-    half_width_limit = float((bmax[0] - bmin[0]) * 0.22)
-    central_mask = np.abs(pos[:, 0] - center_x) <= max(half_width_limit, 1e-4)
+    top_pts = pos[pos[:, 1] >= bmin[1] + 0.90 * height]
+    if top_pts.shape[0] >= 4:
+        head_width = float(top_pts[:, 0].max() - top_pts[:, 0].min())
+    else:
+        head_width = float(bmax[0] - bmin[0]) * 0.25
+    central_mask = np.abs(pos[:, 0] - center_x) <= max(0.65 * head_width, 1e-4)
 
-    # Scan upper torso -> head band (76% to 90% of mesh height)
-    y_samples = np.linspace(bmin[1] + 0.76 * height, bmin[1] + 0.90 * height, 29)
+    # Scan upper torso -> head band (78% to 90% of mesh height)
+    y_samples = np.linspace(bmin[1] + 0.78 * height, bmin[1] + 0.90 * height, 25)
     band_half = 0.015 * height
 
-    best_y = float(bmin[1] + 0.84 * height)
+    best_y = float(bmin[1] + 0.85 * height)
+    best_depth = float("inf")
     best_span = float("inf")
 
     for y_val in y_samples:
@@ -66,7 +71,8 @@ def _detect_neck_y(mesh: MeshData) -> float:
         span_x = float(pts[:, 0].max() - pts[:, 0].min())
         span_z = float(pts[:, 2].max() - pts[:, 2].min())
         span = span_x + span_z
-        if span < best_span:
+        if span_z < best_depth - 1e-4 or (abs(span_z - best_depth) <= 1e-4 and span < best_span):
+            best_depth = span_z
             best_span = span
             best_y = float(y_val)
 
