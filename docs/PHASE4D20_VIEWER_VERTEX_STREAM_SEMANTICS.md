@@ -95,3 +95,28 @@ export integration. Acceptance now checks each geometry/controller separately,
 including its 11–110 skin-joint palette, packed vertex-weight stream, and
 position/weight uniqueness, plus one shared 133-joint scene skeleton. CI
 success is not a substitute for the manual Viewer evidence above.
+
+## Real-region CI results
+
+Code commit `873f8f7f0461ae25cf112602eb08651e15845f4a`, workflow run
+[#47673511997](https://github.com/danggiatri6-spec/human2sl/actions/runs/47673511997):
+**136 passed, 13 skipped, 25 warnings**. The real Head, Upper, and Lower
+exports all pass the stricter per-controller Viewer audit.
+
+| Region | Vertices | Faces | Independent controllers | Skin joints per controller | Render entries / pivot slots |
+|---|---:|---:|---:|---:|---:|
+| Head | 1,132 | 1,844 | 20 | 13–22 | 19–35 |
+| Upper | 2,211 | 3,688 | 6 | 19–32 | 29–54 |
+| Lower | 977 | 1,654 | 6 | 11–14 | 16–22 |
+
+All 32 component controllers use the shared 133-joint scene skeleton. Every
+controller has its own Viewer root render entry and exact render-entry/pivot
+slot parity. All component palettes remain below the 110-joint per-mesh limit,
+and each vertex has at most four positive influences. Across all three
+regions, maximum bind-identity error is `2.22e-16` and maximum weight-sum
+error is approximately `1.00e-6`.
+
+The CI artifact `15997558988` contains the merged real-region DAE files,
+component manifests, and weight diagnostics. It is an automated source-level
+and real-asset validation result, not an actual Viewer UI import. All manifests
+continue to state `viewer_import_verified: false`.
