@@ -426,18 +426,20 @@ def _merge_component_collada_files(
         "library_geometries",
         "library_controllers",
     )
+    ns = {"c": COLLADA_NS}
     for source_root in roots[1:]:
         for tag in library_tags:
-            source_library = source_root.find(tag)
+            qualified_tag = f"{{{COLLADA_NS}}}{tag}"
+            source_library = source_root.find(qualified_tag)
             if source_library is None:
                 continue
-            target_library = merged_root.find(tag)
+            target_library = merged_root.find(qualified_tag)
             if target_library is None:
-                target_library = ET.SubElement(merged_root, tag)
+                target_library = ET.SubElement(merged_root, qualified_tag)
             target_library.extend(list(source_library))
 
-        target_scene = merged_root.find("library_visual_scenes/visual_scene")
-        source_scene = source_root.find("library_visual_scenes/visual_scene")
+        target_scene = merged_root.find("c:library_visual_scenes/c:visual_scene", ns)
+        source_scene = source_root.find("c:library_visual_scenes/c:visual_scene", ns)
         if target_scene is None or source_scene is None:
             raise ExportError("Cannot merge COLLADA components without visual_scene nodes.")
         for child in list(source_scene):
