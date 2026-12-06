@@ -246,35 +246,64 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     assert viewer_audit["controllers"][0]["max_weight_sum_error"] < 1e-4
     dae_root = ET.parse(dae_path).getroot()
     ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    controllers = dae_root.findall(".//c:library_controllers/c:controller", ns)
+    assert controllers
+    assert len(controllers) == viewer_audit["controller_count"]
+
+    # Each disconnected component is a separate Viewer model/controller, so
+    # its position-keyed skin-weight map cannot collide with another component.
+    from human2sl.core.viewer_palette import build_viewer_joint_palette
+
+    component_palettes = []
+    component_joint_names = []
+    for controller_node, controller_report in zip(controllers, viewer_audit["controllers"]):
+        skin_node = controller_node.find("c:skin", ns)
+        assert skin_node is not None
+        joint_input = next(
+            item for item in skin_node.find("c:joints", ns).findall("c:input", ns)
+            if item.attrib.get("semantic") == "JOINT"
+        )
+        joint_source_id = joint_input.attrib["source"].lstrip("#")
+        joint_source = next(
+            item for item in skin_node.findall("c:source", ns)
+            if item.attrib.get("id") == joint_source_id
+        )
+        component_array = joint_source.find("c:Name_array", ns)
+        assert component_array is not None
+        names = component_array.text.split()
+        assert 11 <= len(names) <= 110
+        assert controller_report["legacy_rig_ready"] is True
+        palette = build_viewer_joint_palette(target_skeleton, names)
+        assert len(palette.entries) == palette.world_matrices.shape[0]
+        assert len(palette.entries) == palette.skin_offsets.shape[0]
+        assert palette.entries[0].bone_name == "__viewer_avatar_root__"
+        assert palette.entries[0].skin_joint_name is None
+        component_joint_names.append(names)
+        component_palettes.append(palette)
+
+    # The first component keeps the stable legacy ID for downstream tools.
     joint_array = dae_root.find(
         f".//c:Name_array[@id='{region}_phase4d10_skin_joints_arr']", ns
     )
     assert joint_array is not None
-    assert int(joint_array.attrib["count"]) == len(compact_weights.bone_names)
-    assert int(joint_array.attrib["count"]) <= 110
-    assert int(joint_array.attrib["count"]) >= 11
-    assert viewer_audit["controllers"][0]["legacy_rig_ready"] is True
-
-    # Reproduce the Viewer depth-first joint-render-data and pivot slot layout
-    # for the actual per-region skin palette, including Viewer-owned mRoot.
-    from human2sl.core.viewer_palette import build_viewer_joint_palette
-
-    viewer_palette = build_viewer_joint_palette(
-        target_skeleton, joint_array.text.split()
+    viewer_palette = component_palettes[0]
+    all_component_palettes_consistent = all(
+        len(palette.entries) == len(palette.skin_offsets)
+        and palette.entries[0].bone_name == "__viewer_avatar_root__"
+        for palette in component_palettes
     )
-    assert len(viewer_palette.entries) == viewer_palette.world_matrices.shape[0]
-    assert len(viewer_palette.entries) == viewer_palette.skin_offsets.shape[0]
-    assert viewer_palette.entries[0].bone_name == "__viewer_avatar_root__"
-    assert viewer_palette.entries[0].skin_joint_name is None
-    assert viewer_palette.skin_offsets.shape[0] > len(joint_array.text.split())
 
     export_manifest = {
         "region": region,
         "dae_file": dae_path.name,
         "vertex_count": target_region.vertex_count,
         "face_count": target_region.face_count,
-        "skin_joint_count": int(joint_array.attrib["count"]),
-        "skin_joint_names": joint_array.text.split(),
+        "controller_count": len(controllers),
+        "component_count": len(controllers),
+        "skin_joint_count": max(len(names) for names in component_joint_names),
+        "skin_joint_count_total": sum(len(names) for names in component_joint_names),
+        "skin_joint_names": sorted({name for names in component_joint_names for name in names}),
+        "component_skin_joint_counts": [len(names) for names in component_joint_names],
         "scene_joint_count": viewer_audit["controllers"][0]["scene_joint_count"],
         "scene_joint_mapping_complete": viewer_audit["controllers"][0]["scene_joint_mapping_complete"],
         "legacy_rig_ready": viewer_audit["controllers"][0]["legacy_rig_ready"],
@@ -284,9 +313,12 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         "max_bind_identity_error": viewer_audit["controllers"][0]["max_bind_identity_error"],
         "max_weight_sum_error": viewer_audit["controllers"][0]["max_weight_sum_error"],
         "max_influences": viewer_audit["controllers"][0]["max_positive_influences"],
-        "viewer_render_entry_count": len(viewer_palette.entries),
-        "viewer_pivot_slot_count": int(viewer_palette.skin_offsets.shape[0]),
+        "viewer_render_entry_count": max(len(palette.entries) for palette in component_palettes),
+        "viewer_pivot_slot_count": max(int(palette.skin_offsets.shape[0]) for palette in component_palettes),
         "viewer_avatar_root_entry": viewer_palette.entries[0].bone_name,
+        "all_components_viewer_palette_consistent": all_component_palettes_consistent,
+        "component_viewer_render_entry_counts": [len(palette.entries) for palette in component_palettes],
+        "component_viewer_pivot_slot_counts": [int(palette.skin_offsets.shape[0]) for palette in component_palettes],
         "viewer_import_verified": viewer_audit["viewer_import_verified"],
     }
     manifest_path = collada_dir / f"{region}-export-manifest.json"
@@ -302,6 +334,19 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     assert export_manifest["max_bind_identity_error"] < 2e-4
     assert export_manifest["max_weight_sum_error"] < 1e-4
     assert export_manifest["max_influences"] <= 4
+    assert export_manifest["controller_count"] == export_manifest["component_count"]
+    assert export_manifest["component_count"] >= 1
+    assert export_manifest["all_components_viewer_palette_consistent"] is True
+    assert len(export_manifest["component_skin_joint_counts"]) == export_manifest["component_count"]
+    assert len(export_manifest["component_viewer_render_entry_counts"]) == export_manifest["component_count"]
+    assert len(export_manifest["component_viewer_pivot_slot_counts"]) == export_manifest["component_count"]
+    assert all(
+        render_count == pivot_count
+        for render_count, pivot_count in zip(
+            export_manifest["component_viewer_render_entry_counts"],
+            export_manifest["component_viewer_pivot_slot_counts"],
+        )
+    )
     assert export_manifest["viewer_import_verified"] is False
 
     json_path = output_dir / f"{region}-weights.json"
@@ -352,7 +397,16 @@ def test_real_region_export_acceptance_manifest_consistency():
         assert manifest["skin_joint_count"] >= 11
         assert manifest["viewer_avatar_root_entry"] == "__viewer_avatar_root__"
         assert manifest["viewer_render_entry_count"] == manifest["viewer_pivot_slot_count"]
-        assert manifest["viewer_render_entry_count"] > manifest["skin_joint_count"]
+        assert manifest["all_components_viewer_palette_consistent"] is True
+        assert manifest["component_count"] == manifest["controller_count"]
+        assert len(manifest["component_viewer_render_entry_counts"]) == manifest["component_count"]
+        assert all(
+            render_count == pivot_count
+            for render_count, pivot_count in zip(
+                manifest["component_viewer_render_entry_counts"],
+                manifest["component_viewer_pivot_slot_counts"],
+            )
+        )
         assert manifest["max_influences"] <= 4
         assert manifest["max_bind_identity_error"] < 2e-4
         assert manifest["max_weight_sum_error"] < 1e-4
