@@ -66,7 +66,7 @@ def test_exactly_110_used_joints_is_accepted_and_111_is_rejected():
         vertex_bone_indices=np.arange(111, dtype=np.int32).reshape(111, 1),
         vertex_bone_weights=np.ones((111, 1), dtype=np.float32),
     )
-    with pytest.raises(ValidationError, match="111 skin joints"):
+    with pytest.raises(ValidationError, match="111 joints"):
         compact_weight_palette(rejected, max_joints=110)
 
 
