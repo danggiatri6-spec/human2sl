@@ -126,3 +126,59 @@ def compute_mapped_bento_weights(
         max_influences=max_influences,
         mapped_only=True,
     )
+
+
+
+def compact_weight_palette(
+    weights: WeightData,
+    max_joints: int = 110,
+) -> tuple[WeightData, Dict[int, int]]:
+    """Compact a mesh's joint palette to bones with at least one positive weight.
+
+    The returned mapping maps original bone indices to compact palette indices.
+    Bone order is stable (the original WeightData order). Zero-weight slots that
+    refer to unused bones are redirected to compact index 0; their weight remains
+    exactly zero, so they have no deformation effect. No positive influence is
+    dropped or altered. Meshes exceeding max_joints are rejected, never truncated.
+    """
+    validate_weights_for_sl(weights)
+    if max_joints < 1:
+        raise ValidationError("max_joints must be positive.")
+
+    used_mask = np.any(weights.vertex_bone_weights > 0.0, axis=0)
+    used_indices = sorted({
+        int(index)
+        for index in weights.vertex_bone_indices[weights.vertex_bone_weights > 0.0]
+    })
+    if not used_indices:
+        raise ValidationError("Cannot compact an empty skin palette with no positive influences.")
+    if len(used_indices) > max_joints:
+        raise ValidationError(
+            f"Mesh uses {len(used_indices)} skin joints; limit is {max_joints}. "
+            "Split the mesh or reduce genuinely unused influences; weights were not truncated."
+        )
+
+    old_to_new = {old_index: new_index for new_index, old_index in enumerate(used_indices)}
+    compact_names = [weights.bone_names[index] for index in used_indices]
+    compact_indices = np.zeros_like(weights.vertex_bone_indices, dtype=np.int32)
+    for old_index, new_index in old_to_new.items():
+        compact_indices[
+            (weights.vertex_bone_indices == old_index) & (weights.vertex_bone_weights > 0.0)
+        ] = new_index
+
+    # Preserve valid indices for zero-weight slots when possible. If the
+    # referenced bone was removed, index 0 is a harmless placeholder.
+    for old_index, new_index in old_to_new.items():
+        compact_indices[
+            (weights.vertex_bone_indices == old_index) & (weights.vertex_bone_weights == 0.0)
+        ] = new_index
+
+    compact = WeightData(
+        bone_names=compact_names,
+        vertex_bone_indices=compact_indices,
+        vertex_bone_weights=weights.vertex_bone_weights.copy(),
+    )
+    validate_weights_for_sl(compact)
+    if len(compact.bone_names) != len(used_indices):
+        raise ValidationError("Compacted palette contains an unexpected joint count.")
+    return compact, old_to_new
