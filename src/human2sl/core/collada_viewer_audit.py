@@ -293,12 +293,12 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
             "legacy_required_joint_count": len(SL_VIEWER_LEGACY_REQUIRED_JOINTS),
             "scene_joint_count": len(scene_joint_nodes),
             "scene_joint_mapping_complete": True,
-            "joint_position_name_gate_passed": all(
-                name in joint_names for name in SL_VIEWER_JOINT_POSITION_REQUIRED_JOINTS
+            "joint_position_scene_gate_passed": all(
+                name in scene_joint_nodes for name in SL_VIEWER_JOINT_POSITION_REQUIRED_JOINTS
             ),
-            "missing_joint_position_names": [
+            "missing_joint_position_scene_names": [
                 name for name in SL_VIEWER_JOINT_POSITION_REQUIRED_JOINTS
-                if name not in joint_names
+                if name not in scene_joint_nodes
             ],
             "max_positive_influences": max_influences,
             "max_bind_identity_error": max_bind_error,
