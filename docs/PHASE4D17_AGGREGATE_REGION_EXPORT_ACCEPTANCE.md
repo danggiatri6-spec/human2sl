@@ -10,6 +10,8 @@ The aggregate gate requires:
 - all 11 legacy standard-skin joint names in every skin palette;
 - 11–110 skin JOINT entries per region;
 - no more than four positive influences per vertex;
+- Viewer-owned avatar-root render entry is present above the XML root bone;
+- Viewer render-entry count equals pivot-slot count and exceeds the skin-joint count where helper ancestors are inserted;
 - bind identity error below `2e-4` and weight-sum error below `1e-4`;
 - explicit `viewer_import_verified: false` to prevent a static file audit
   from being mistaken for an actual Viewer import.
