@@ -140,6 +140,18 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
                 "COLLADA Viewer audit: JOINT names do not resolve to skeleton node sid: "
                 + ", ".join(missing_nodes[:10])
             )
+        for name in joint_names:
+            joint_node = joint_node_by_sid[name]
+            if joint_node.attrib.get("name") != name:
+                raise ValidationError(
+                    f"COLLADA Viewer audit: joint node name does not match skin JOINT '{name}'."
+                )
+            matrix_node = joint_node.find("c:matrix", _NS)
+            if matrix_node is None or matrix_node.attrib.get("sid") != "transform":
+                raise ValidationError(
+                    f"COLLADA Viewer audit: joint '{name}' needs a matrix with sid='transform' "
+                    "for the Viewer joint-translation resolver."
+                )
 
         global_cache: dict[int, np.ndarray] = {}
         def world_matrix(node: ET.Element) -> np.ndarray:
@@ -183,10 +195,11 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
                 raise ValidationError(f"COLLADA Viewer audit: duplicate vertex_weights input '{semantic}'.")
             offsets[semantic] = int(item.attrib.get("offset", "-1"))
             sources[semantic] = source_by_id.get(item.attrib.get("source", "").lstrip("#"))
-        if "JOINT" not in offsets or "WEIGHT" not in offsets or sources["WEIGHT"] is None:
-            raise ValidationError("COLLADA Viewer audit: vertex_weights needs valid JOINT and WEIGHT inputs.")
-        if offsets["JOINT"] < 0 or offsets["WEIGHT"] < 0 or offsets["JOINT"] == offsets["WEIGHT"]:
-            raise ValidationError("COLLADA Viewer audit: invalid or overlapping JOINT/WEIGHT offsets.")
+        if ("JOINT" not in offsets or "WEIGHT" not in offsets
+                or sources.get("JOINT") is not joint_source or sources["WEIGHT"] is None):
+            raise ValidationError("COLLADA Viewer audit: vertex_weights needs the skin JOINT source and a valid WEIGHT source.")
+        if any(offset < 0 for offset in offsets.values()) or len(set(offsets.values())) != len(offsets):
+            raise ValidationError("COLLADA Viewer audit: input offsets must be nonnegative and unique.")
         stride = max(offsets.values()) + 1
         vcount_node = _required(vertex_weights, "c:vcount", "vertex_weights vcount")
         v_node = _required(vertex_weights, "c:v", "vertex_weights v")
@@ -199,8 +212,11 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
 
         weight_array = _required(sources["WEIGHT"], "c:float_array", "weight float_array")
         weight_values = np.asarray([float(x) for x in _tokens(weight_array, "weight array")], dtype=np.float64)
-        if int(weight_array.attrib.get("count", "-1")) != weight_values.size or not np.all(np.isfinite(weight_values)):
-            raise ValidationError("COLLADA Viewer audit: weight float_array count or values are invalid.")
+        weight_accessor = _required(sources["WEIGHT"], "c:technique_common/c:accessor", "weight accessor")
+        if (int(weight_array.attrib.get("count", "-1")) != weight_values.size
+                or int(weight_accessor.attrib.get("count", "-1")) != weight_values.size
+                or not np.all(np.isfinite(weight_values))):
+            raise ValidationError("COLLADA Viewer audit: weight float_array/accessor count or values are invalid.")
         joint_offset, weight_offset = offsets["JOINT"], offsets["WEIGHT"]
         cursor = 0
         max_influences = 0
