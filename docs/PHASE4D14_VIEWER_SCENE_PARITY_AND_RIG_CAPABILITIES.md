@@ -27,12 +27,12 @@ mean the custom joint-position upload feature is enabled.
   - `legacy_rig_ready`: all 11 names needed for standard skin-weight upload;
   - `scene_joint_mapping_complete`: every scene joint has the expected
     transform node structure;
-  - `joint_position_name_gate_passed`: all 19 names needed by the Viewer custom
+  - `joint_position_scene_gate_passed`: all 19 names needed by the Viewer custom
     joint-position scene-skeleton gate are present in the scene skeleton. This does not
     validate the alternate bind matrices or certify the custom upload path.
 
 The project currently targets standard skin weights. A false
-`joint_position_upload_ready` is an explicit capability boundary, not a
+`joint_position_scene_gate_passed` is an explicit capability boundary, not a
 failure of legacy skin-weight upload.
 
 ## Acceptance boundary
