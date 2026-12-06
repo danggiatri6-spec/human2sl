@@ -121,7 +121,7 @@ def normalize_pose_to_sl(
     arm_deg = (0.0, 0.0)
 
     if region == "head":
-        ctrl, w, v = _fit_tps_3d(src_pts, dst_pts, reg=5e-4)
+        ctrl, w, v = _fit_tps_3d(src_pts, dst_pts, reg=1e-4)
         new_pos = _eval_tps_3d(new_pos, ctrl, w, v)
     elif region == "upper":
         # 1. Align torso center/scale first using neck, waist_center, chest_center

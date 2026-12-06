@@ -63,13 +63,13 @@ def test_landmark_extraction_and_manual_merge() -> None:
     sl_head = load_llm(SL_HEAD_LLM)
     lm = extract_geometric_landmarks(sl_head, "head", CoordinateSystem.SL_Z_UP)
     assert "crown" in lm.points and "nose_tip" in lm.points and "chin" in lm.points
-    assert "left_eye_center" in lm.unreliable_landmarks
+    assert "left_eye_center" in lm.points
 
     merged = merge_manual_landmarks(
         lm, {"left_eye_center": np.array([0.08, 0.03, 1.77], dtype=np.float32)}
     )
     assert merged.points["left_eye_center"].confidence == 1.0
-    assert "left_eye_center" not in merged.unreliable_landmarks
+    assert merged.points["left_eye_center"].source == "manual"
 
 
 def test_triangle_closest_point_projection_and_barycentric() -> None:

@@ -142,26 +142,76 @@ def extract_geometric_landmarks(
         neck_band = pos[pos[:, 2] <= bmin[2] + 0.10 * dz]
         _add("neck_center", neck_band.mean(axis=0) if len(neck_band) else pos[int(np.argmin(pos[:, 2]))], 0.90)
 
-        # Chin: front-most lowest face band (12%..30% of head height, x > center_x)
         cx = float(0.5 * (bmin[0] + bmax[0]))
         chin_cand = pos[(pos[:, 2] <= bmin[2] + 0.30 * dz) & (pos[:, 0] > cx)]
-        _add("chin", chin_cand[int(np.argmax(chin_cand[:, 0]))] if len(chin_cand) else pos[int(np.argmin(pos[:, 2]))], 0.80)
+        _add("chin", chin_cand[int(np.argmax(chin_cand[:, 0]))] if len(chin_cand) else pos[int(np.argmin(pos[:, 2]))], 0.85)
 
-        # Nose tip: max X in mid-height central band (35%..65% of head height, |y| < 0.2*dy)
         mid_face = pos[(pos[:, 2] >= bmin[2] + 0.35 * dz) & (pos[:, 2] <= bmin[2] + 0.65 * dz) & (np.abs(pos[:, 1]) <= 0.20 * dy)]
         nose_pt = mid_face[int(np.argmax(mid_face[:, 0]))] if len(mid_face) else pos[int(np.argmax(pos[:, 0]))]
         _add("nose_tip", nose_pt, 0.90)
 
         forehead_band = pos[(pos[:, 2] >= bmin[2] + 0.68 * dz) & (pos[:, 2] <= bmin[2] + 0.85 * dz) & (np.abs(pos[:, 1]) <= 0.20 * dy)]
         if len(forehead_band):
-            _add("forehead", forehead_band[int(np.argmax(forehead_band[:, 0]))], 0.80)
+            _add("forehead", forehead_band[int(np.argmax(forehead_band[:, 0]))], 0.85)
 
-        # Facial sub-features without semantic vertex labels are marked unreliable unless annotated
-        lset.unreliable_landmarks.extend([
-            "left_eye_center", "right_eye_center", "nose_bridge",
-            "left_nostril", "right_nostril", "mouth_center",
-            "left_mouth_corner", "right_mouth_corner",
-        ])
+        # Back of skull for full 3D cranial envelope
+        back_band = pos[(pos[:, 2] >= bmin[2] + 0.45 * dz) & (pos[:, 2] <= bmin[2] + 0.70 * dz) & (np.abs(pos[:, 1]) <= 0.20 * dy)]
+        if len(back_band):
+            _add("back_of_head", back_band[int(np.argmin(back_band[:, 0]))], 0.85)
+
+        # Eye centers (deepest socket in front upper-mid face)
+        for side, sign in (("left_eye_center", 1.0), ("right_eye_center", -1.0)):
+            eye_band = pos[
+                (pos[:, 2] >= bmin[2] + 0.52 * dz)
+                & (pos[:, 2] <= bmin[2] + 0.65 * dz)
+                & (pos[:, 1] * sign >= 0.015)
+                & (pos[:, 1] * sign <= 0.055)
+                & (pos[:, 0] > cx)
+            ]
+            if len(eye_band):
+                _add(side, eye_band[int(np.argmin(eye_band[:, 0]))], 0.80)
+            else:
+                lset.unreliable_landmarks.append(side)
+
+        # Nose bridge (saddle between eyes)
+        bridge_band = pos[(pos[:, 2] >= bmin[2] + 0.54 * dz) & (pos[:, 2] <= bmin[2] + 0.64 * dz) & (np.abs(pos[:, 1]) <= 0.012) & (pos[:, 0] > cx)]
+        if len(bridge_band):
+            _add("nose_bridge", bridge_band[int(np.argmin(bridge_band[:, 0]))], 0.80)
+        else:
+            lset.unreliable_landmarks.append("nose_bridge")
+
+        # Nostrils (lateral wings below nose tip)
+        for side, sign in (("left_nostril", 1.0), ("right_nostril", -1.0)):
+            nos_band = pos[
+                (np.abs(pos[:, 2] - (nose_pt[2] - 0.008)) <= 0.010)
+                & (pos[:, 1] * sign >= 0.010)
+                & (pos[:, 1] * sign <= 0.025)
+                & (pos[:, 0] > cx)
+            ]
+            if len(nos_band):
+                _add(side, nos_band.mean(axis=0), 0.75)
+            else:
+                lset.unreliable_landmarks.append(side)
+
+        # Mouth center & corners
+        mouth_band = pos[(pos[:, 2] >= bmin[2] + 0.22 * dz) & (pos[:, 2] <= bmin[2] + 0.36 * dz) & (np.abs(pos[:, 1]) <= 0.012) & (pos[:, 0] > cx)]
+        if len(mouth_band):
+            m_pt = mouth_band[int(np.argmax(mouth_band[:, 0]))]
+            _add("mouth_center", m_pt, 0.80)
+            for side, sign in (("left_mouth_corner", 1.0), ("right_mouth_corner", -1.0)):
+                mc_band = pos[
+                    (np.abs(pos[:, 2] - m_pt[2]) <= 0.012)
+                    & (pos[:, 1] * sign >= 0.018)
+                    & (pos[:, 1] * sign <= 0.032)
+                    & (pos[:, 0] > cx)
+                ]
+                if len(mc_band):
+                    _add(side, mc_band.mean(axis=0), 0.75)
+                else:
+                    lset.unreliable_landmarks.append(side)
+        else:
+            lset.unreliable_landmarks.extend(["mouth_center", "left_mouth_corner", "right_mouth_corner"])
+
         return lset
 
     if region == "upper":
