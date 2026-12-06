@@ -183,3 +183,76 @@ def test_viewer_audit_requires_transform_sid_on_joint_nodes(tmp_path):
 
     with pytest.raises(ValidationError, match="scene joint 'unused_joint'"):
         audit_collada_skin_for_viewer(path)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("unit", "meter=1"),
+        ("up_axis", "Z_UP"),
+        ("bind_shape", "identity bind_shape_matrix"),
+    ],
+)
+def test_viewer_audit_rejects_non_sl_bind_space_metadata(tmp_path, mutation, message):
+    import pytest
+    from human2sl.logging_config import ValidationError
+
+    mesh = MeshData(
+        name="one_vertex",
+        positions=np.array([[0.0, 0.0, 0.0]], dtype=np.float32),
+        face_vertex_indices=np.zeros((0, 3), dtype=np.int32),
+    )
+    weights = WeightData(
+        bone_names=["mTorso", "mHead"],
+        vertex_bone_indices=np.array([[0, 0, 0, 1]], dtype=np.int32),
+        vertex_bone_weights=np.array([[0.2, 0.3, 0.0, 0.5]], dtype=np.float32),
+    )
+    path = export_sl_collada(SLExportPackage(
+        mesh=mesh, skeleton=_skeleton(), weights=weights,
+        output_dir=tmp_path, asset_name=f"bad_{mutation}",
+    ))
+    tree = ET.parse(path)
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    if mutation == "unit":
+        tree.find(".//c:asset/c:unit", ns).attrib["meter"] = "0.01"
+    elif mutation == "up_axis":
+        tree.find(".//c:asset/c:up_axis", ns).text = "Y_UP"
+    else:
+        bind = tree.find(".//c:bind_shape_matrix", ns)
+        values = bind.text.split()
+        values[12] = "0.25"
+        bind.text = " ".join(values)
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+    with pytest.raises(ValidationError, match=message):
+        audit_collada_skin_for_viewer(path)
+
+
+def test_viewer_audit_rejects_positive_weight_on_null_joint_slot(tmp_path):
+    import pytest
+    from human2sl.logging_config import ValidationError
+
+    mesh = MeshData(
+        name="one_vertex",
+        positions=np.array([[0.0, 0.0, 0.0]], dtype=np.float32),
+        face_vertex_indices=np.zeros((0, 3), dtype=np.int32),
+    )
+    weights = WeightData(
+        bone_names=["mTorso", "mHead"],
+        vertex_bone_indices=np.array([[0, 0, 0, 1]], dtype=np.int32),
+        vertex_bone_weights=np.array([[0.2, 0.3, 0.0, 0.5]], dtype=np.float32),
+    )
+    path = export_sl_collada(SLExportPackage(
+        mesh=mesh, skeleton=_skeleton(), weights=weights,
+        output_dir=tmp_path, asset_name="positive_null_joint",
+    ))
+    tree = ET.parse(path)
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    stream = tree.find(".//c:vertex_weights/c:v", ns)
+    values = stream.text.split()
+    values[0] = "-1"
+    stream.text = " ".join(values)
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+    with pytest.raises(ValidationError, match="positive weight to a null JOINT"):
+        audit_collada_skin_for_viewer(path)
