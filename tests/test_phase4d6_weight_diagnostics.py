@@ -272,9 +272,18 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         "max_influences": viewer_audit["controllers"][0]["max_positive_influences"],
         "viewer_import_verified": viewer_audit["viewer_import_verified"],
     }
-    (collada_dir / f"{region}-export-manifest.json").write_text(
+    manifest_path = collada_dir / f"{region}-export-manifest.json"
+    manifest_path.write_text(
         json.dumps(export_manifest, indent=2, sort_keys=True), encoding="utf-8"
     )
+    assert export_manifest["scene_joint_count"] == len(target_skeleton.bones)
+    assert export_manifest["scene_joint_mapping_complete"] is True
+    assert export_manifest["legacy_rig_ready"] is True
+    assert export_manifest["legacy_required_joint_count"] == 11
+    assert export_manifest["max_bind_identity_error"] < 2e-4
+    assert export_manifest["max_weight_sum_error"] < 1e-4
+    assert export_manifest["max_influences"] <= 4
+    assert export_manifest["viewer_import_verified"] is False
 
     json_path = output_dir / f"{region}-weights.json"
     markdown_path = output_dir / f"{region}-weights.md"
