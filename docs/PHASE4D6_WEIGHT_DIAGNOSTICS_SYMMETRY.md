@@ -37,15 +37,19 @@ evidence exist.
 
 Synthetic tests cover JSON compatibility, deterministic serialization,
 geometry-gated symmetry comparisons, mismatched weights, invalid pairs and
-missing bones. The Phase 4D.5 real MakeHuman Head integration remains the
-existing end-to-end fixture; this phase does not claim that real Head/Upper/
-Lower diagnostics have been generated or that all nine fanout collisions are
-resolved.
+missing bones. A real-asset integration test now executes Head, Upper and Lower
+independently using the pinned MakeHuman base mesh, MHW weights and rig plus
+official SL region meshes and Bento skeleton. Each run writes JSON and Markdown
+reports. GitHub Actions uploads these as the
+`phase4d6-real-weight-diagnostics` artifact (30-day retention). These runs
+prove the pipeline executes and the output weights satisfy normalization and
+four-influence constraints; they do not prove that all nine fanout collisions
+are semantically resolved.
 
 ## Remaining production gates
 
-- Run the diagnostic builder on real Head, Upper and Lower projections and
-  commit the resulting measured JSON/Markdown artifacts.
+- Review the measured Head/Upper/Lower JSON/Markdown CI artifact and use the
+  per-group counts to determine region-specific follow-up work.
 - Validate bilateral vertex correspondences for each region before reporting
   real symmetry statistics.
 - Review multi-source target merges independently (especially feet and face).
