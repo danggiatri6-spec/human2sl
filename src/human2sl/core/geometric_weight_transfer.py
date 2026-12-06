@@ -85,7 +85,11 @@ def _vertex_normals(
 ) -> NDArray[np.float64]:
     result = np.zeros((mesh.vertex_count, 3), dtype=np.float64)
     tri = mesh.positions[mesh.face_vertex_indices].astype(np.float64)
-    area_normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    raw_area_normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area_magnitudes = np.linalg.norm(raw_area_normals, axis=1)
+    # Reuse the globally outward-corrected face directions so target vertex
+    # normals and source face normals share the same orientation convention.
+    area_normals = face_normals * area_magnitudes[:, None]
     for corner in range(3):
         np.add.at(result, mesh.face_vertex_indices[:, corner], area_normals)
     lengths = np.linalg.norm(result, axis=1)
