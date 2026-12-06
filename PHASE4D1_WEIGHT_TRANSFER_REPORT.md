@@ -42,3 +42,13 @@ Base: `feat/project-bootstrap` at the current repository head when this branch w
 - Produce a machine-readable ambiguity report for all source groups reused by multiple Bento targets.
 - Resolve torso, head, face, hand, and toe mappings with explicit evidence; do not guess or split a source weight evenly.
 - Only then connect the transfer output to Collada skin controllers and validate deformation in Second Life Viewer.
+
+## Phase 4D.2 mapping audit addition
+
+- Added `weight_mapping_audit.py` to enumerate source-bone fan-out, target multi-source groups, missing source groups and explicit source resolutions.
+- Added focused audit tests.
+- Explicit resolutions are checked against the actual targets declared by the mapping; selecting an unrelated but existing Bento bone is rejected by the transfer module.
+- Parser now converts non-numeric weight values into a domain validation error instead of leaking a Python conversion exception.
+- The GitHub Actions workflow now triggers for pull requests targeting `feat/project-bootstrap`; previously it only targeted `main`, so this PR's CI would not have run automatically.
+
+Validation remains pending: no CI result is claimed until GitHub Actions reports a run for the latest head commit.
