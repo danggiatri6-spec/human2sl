@@ -15,8 +15,8 @@ from numpy.typing import NDArray
 from human2sl.core.skeleton_engine import BentoSkeleton
 from human2sl.core.viewer_skinning import _total_skin_offset
 from human2sl.logging_config import ValidationError
+from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT
 
-SL_MAX_JOINTS_PER_MESH_OBJECT = 110
 
 
 @dataclass(frozen=True)
