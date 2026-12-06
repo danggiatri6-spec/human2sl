@@ -198,6 +198,22 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     resolved = transfer_projected_weights_to_bento_geometrically(
         projected.weights, target_region, mapping, target_skeleton, strict=False,
     )
+    # Exercise the exact same per-mesh joint compaction used by COLLADA export
+    # against real Head/Upper/Lower transferred weights.
+    from human2sl.core.weight_engine import compact_weight_palette
+
+    compact_weights, joint_remap = compact_weight_palette(resolved.weights)
+    assert 1 <= len(compact_weights.bone_names) <= 110
+    assert len(joint_remap) == len(compact_weights.bone_names)
+    np.testing.assert_array_equal(
+        compact_weights.vertex_bone_weights,
+        resolved.weights.vertex_bone_weights,
+    )
+    for row, slot in zip(*np.nonzero(resolved.weights.vertex_bone_weights > 0.0)):
+        old_index = int(resolved.weights.vertex_bone_indices[row, slot])
+        new_index = int(compact_weights.vertex_bone_indices[row, slot])
+        assert compact_weights.bone_names[new_index] == resolved.weights.bone_names[old_index]
+
     report = build_weight_diagnostic_report(resolved, target_region)
     output_dir = Path(os.environ.get("HUMAN2SL_DIAGNOSTICS_DIR", str(tmp_path)))
     output_dir.mkdir(parents=True, exist_ok=True)
