@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "human2sl"
+version = "0.1.0"
+description = "Standalone offline Windows desktop converter from MakeHuman assets to Second Life compatible assets."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26,<3.0",
+    "Pillow>=10.0,<12.0",
+    "PySide6>=6.6,<7.0",
+    "PyOpenGL>=3.1.7,<4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<9.0",
+    "pyinstaller>=6.0,<7.0",
+]
+
+[project.scripts]
+human2sl = "human2sl.app.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
