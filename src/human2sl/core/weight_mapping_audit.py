@@ -96,7 +96,7 @@ def audit_bento_weight_mapping(
             raise ValueError(f"Resolution references unknown or unused source bone '{source_name}'.")
         if target_name not in source_to_targets[source_name]:
             raise ValueError(
-                f"Resolution for '{source_name}' selects unrelated target '{target_name}'."
+                f"Resolution for '{source_name}' selects '{target_name}', which is not one of its mapped targets."
             )
 
     return MappingAuditReport(
