@@ -18,6 +18,9 @@ from human2sl.logging_config import ValidationError
 from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT
 
 
+VIEWER_AVATAR_ROOT_ENTRY = "__viewer_avatar_root__"
+
+
 
 @dataclass(frozen=True)
 class ViewerJointRenderEntry:
@@ -37,13 +40,12 @@ class ViewerJointPalette:
     pivot_rotated_matrices: NDArray[np.float64]
 
 
-def _viewer_base_ancestor(skeleton: BentoSkeleton, joint_name: str) -> str:
+def _viewer_base_ancestor(skeleton: BentoSkeleton, joint_name: str) -> str | None:
+    """Return Viewer base ancestor; None denotes the Viewer-owned mRoot."""
     joint = skeleton.bones[joint_name]
     ancestor_name = joint.parent
     if ancestor_name is None:
-        raise ValidationError(
-            f"Skin joint '{joint_name}' has no parent; Viewer base ancestor is undefined."
-        )
+        return None
     while True:
         ancestor = skeleton.bones[ancestor_name]
         if ancestor.parent is None or ancestor.support == "base":
@@ -90,8 +92,9 @@ def build_viewer_joint_palette(
         if bone.name not in requested_set:
             continue
         ancestor_name = _viewer_base_ancestor(skeleton, bone.name)
-        if not entries or entries[-1].bone_name != ancestor_name:
-            entries.append(ViewerJointRenderEntry(ancestor_name, None))
+        render_ancestor = ancestor_name if ancestor_name is not None else VIEWER_AVATAR_ROOT_ENTRY
+        if not entries or entries[-1].bone_name != render_ancestor:
+            entries.append(ViewerJointRenderEntry(render_ancestor, None))
         entries.append(ViewerJointRenderEntry(bone.name, bone.name))
 
     if not entries:
@@ -101,10 +104,15 @@ def build_viewer_joint_palette(
     last_pivot_uploaded = False
     matrices: list[NDArray[np.float64]] = []
     for entry in entries:
-        bone = skeleton.bones[entry.bone_name]
-        world = np.asarray(bone.global_transform, dtype=np.float64).copy()
-        if world.shape != (4, 4) or not np.all(np.isfinite(world)):
-            raise ValidationError(f"Bone '{bone.name}' has an invalid world matrix.")
+        if entry.bone_name == VIEWER_AVATAR_ROOT_ENTRY:
+            # LLAvatarAppearance owns an mRoot above the XML skeleton root.
+            # It is not a Bento bone and has identity transform in avatar space.
+            world = np.eye(4, dtype=np.float64)
+        else:
+            bone = skeleton.bones[entry.bone_name]
+            world = np.asarray(bone.global_transform, dtype=np.float64).copy()
+            if world.shape != (4, 4) or not np.all(np.isfinite(world)):
+                raise ValidationError(f"Bone '{bone.name}' has an invalid world matrix.")
         matrices.append(world)
 
         if entry.skin_joint_name is None:
@@ -112,7 +120,12 @@ def build_viewer_joint_palette(
             continue
         if not last_pivot_uploaded:
             parent_ancestor = _viewer_base_ancestor(skeleton, entry.skin_joint_name)
-            pivot_slots.append(-_total_skin_offset(skeleton, parent_ancestor))
+            parent_offset = (
+                np.zeros(3, dtype=np.float64)
+                if parent_ancestor is None
+                else -_total_skin_offset(skeleton, parent_ancestor)
+            )
+            pivot_slots.append(parent_offset)
         pivot_slots.append(-_total_skin_offset(skeleton, entry.skin_joint_name))
         last_pivot_uploaded = True
 
