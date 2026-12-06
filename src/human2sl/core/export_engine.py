@@ -306,6 +306,16 @@ def validate_collada_dae(dae_path: str | Path) -> None:
     if root.find("c:library_visual_scenes/c:visual_scene", ns) is None:
         raise ExportError("Collada DAE missing visual_scene.")
 
+    # Structural XML parsing alone is insufficient for skinning: Second Life
+    # reads JOINT/IBM arrays and the interleaved vertex_weights stream by index.
+    from human2sl.core.collada_viewer_audit import audit_collada_skin_for_viewer
+    from human2sl.logging_config import ValidationError
+
+    try:
+        audit_collada_skin_for_viewer(path)
+    except (ValidationError, ValueError, KeyError, IndexError) as exc:
+        raise ExportError(f"Collada Viewer skin audit failed: {exc}") from exc
+
 
 def export_sl_collada_stub(package: SLExportPackage) -> Path:
     """Backward-compatible alias delegating to autonomous export_sl_collada."""
