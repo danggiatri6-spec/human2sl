@@ -22,3 +22,19 @@ exceeds four influences.
 This is more useful than a simple pass/fail artifact: consumers can inspect
 why a particular region is or is not ready for optional custom joint-position
 upload, while standard legacy skin-weight readiness remains separately stated.
+
+
+## Measured real-asset results (CI artifact 15996691389)
+
+| Region | Scene joints | Skin joints | Legacy 11-name gate | Custom 19-name gate | Max bind identity error | Max weight-sum error |
+|---|---:|---:|---|---|---:|---:|
+| Head | 133 | 22 | Pass | Not ready (4 arm joints missing) | 4.44e-16 | 1.00e-6 |
+| Upper | 133 | 55 | Pass | Pass | 4.44e-16 | 1.00e-6 |
+| Lower | 133 | 14 | Pass | Not ready (8 upper-limb joints missing) | 2.22e-16 | 1.00e-6 |
+
+All three are ready under the inspected legacy standard skin-weight name gate.
+Only Upper passes the separate custom 19-joint name gate. Head and Lower are
+not rejected for standard skin weights; the false custom gate is recorded as
+a capability boundary, not silently treated as a skin-weight failure.
+
+CI on HEAD `480424e8`: **123 passed, 13 skipped, 6 warnings**.
