@@ -1,4 +1,5 @@
 import json
+import os
 
 import numpy as np
 import pytest
@@ -196,8 +197,10 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         projected.weights, target_region, mapping, target_skeleton, strict=False,
     )
     report = build_weight_diagnostic_report(resolved, target_region)
-    json_path = tmp_path / f"{region}-weights.json"
-    markdown_path = tmp_path / f"{region}-weights.md"
+    output_dir = Path(os.environ.get("HUMAN2SL_DIAGNOSTICS_DIR", str(tmp_path)))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / f"{region}-weights.json"
+    markdown_path = output_dir / f"{region}-weights.md"
     write_weight_diagnostic_report(report, json_path, markdown_path)
 
     assert report["mesh"]["vertex_count"] == target_region.vertex_count
