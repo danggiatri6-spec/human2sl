@@ -9,6 +9,7 @@ from typing import Optional
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QComboBox,
     QDockWidget,
     QFileDialog,
     QLabel,
@@ -19,9 +20,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from human2sl.core.mesh_engine import load_obj
+from human2sl.core.mesh_engine import extract_group, load_obj
 from human2sl.core.models import MeshData, TextureData, UVMapData
+from human2sl.core.split_engine import HeadBodySplitResult, split_head_and_body
 from human2sl.core.texture_engine import create_checker_texture, load_texture
+from human2sl.core.uv_analysis import (
+    UVAnalysisReport,
+    analyze_split_uvs,
+    format_uv_analysis_report,
+    render_head_body_uv_map,
+)
 from human2sl.core.uv_engine import analyze_uv_stats, extract_uv_map, render_uv_layout_image
 from human2sl.logging_config import Human2SLError
 from human2sl.preview.gl_viewport import GLViewport
@@ -35,10 +43,12 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("human2sl - Offline MakeHuman to Second Life Converter")
-        self.resize(1200, 780)
+        self.resize(1240, 800)
 
         self._mesh: Optional[MeshData] = None
         self._uv_map: Optional[UVMapData] = None
+        self._split: Optional[HeadBodySplitResult] = None
+        self._uv_report: Optional[UVAnalysisReport] = None
         self._texture: Optional[TextureData] = None
 
         self.viewport = GLViewport(self)
@@ -49,7 +59,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready (Offline Mode - Zero External 3D Dependencies)")
 
     def _build_uv_dock(self) -> None:
-        dock = QDockWidget("UV Layout & Model Info", self)
+        dock = QDockWidget("UV Layout & Analysis", self)
         dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
 
         container = QWidget(dock)
@@ -64,6 +74,11 @@ class MainWindow(QMainWindow):
         self.uv_preview_label.setMinimumSize(320, 320)
         self.uv_preview_label.setStyleSheet("background-color: #181c24; color: #8a94a6;")
         layout.addWidget(self.uv_preview_label)
+
+        self.analysis_label = QLabel("", container)
+        self.analysis_label.setWordWrap(True)
+        self.analysis_label.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+        layout.addWidget(self.analysis_label)
         layout.addStretch(1)
 
         dock.setWidget(container)
@@ -74,6 +89,7 @@ class MainWindow(QMainWindow):
         self.addToolBar(toolbar)
 
         file_menu = self.menuBar().addMenu("&File")
+        model_menu = self.menuBar().addMenu("&Model")
         view_menu = self.menuBar().addMenu("&View")
 
         open_obj_act = QAction("Load OBJ...", self)
@@ -88,7 +104,33 @@ class MainWindow(QMainWindow):
 
         toolbar.addSeparator()
 
-        for label, preset in [("Front", "front"), ("Back", "back"), ("Side", "side"), ("Reset", "reset")]:
+        split_act = QAction("Split Head/Body", self)
+        split_act.triggered.connect(self.run_head_body_split)
+        model_menu.addAction(split_act)
+        toolbar.addAction(split_act)
+
+        self.mode_combo = QComboBox(self)
+        self.mode_combo.addItems(["Original", "Combined", "Head", "Body"])
+        self.mode_combo.currentTextChanged.connect(
+            lambda txt: self.viewport.set_display_mode(txt.lower())
+        )
+        toolbar.addWidget(self.mode_combo)
+
+        seam_act = QAction("Neck Seam", self)
+        seam_act.setCheckable(True)
+        seam_act.toggled.connect(self.viewport.set_show_neck_seam)
+        view_menu.addAction(seam_act)
+        toolbar.addAction(seam_act)
+
+        toolbar.addSeparator()
+
+        for label, preset in [
+            ("Front", "front"),
+            ("Back", "back"),
+            ("Side", "side"),
+            ("Face", "face"),
+            ("Reset", "reset"),
+        ]:
             act = QAction(label, self)
             act.triggered.connect(lambda _checked=False, p=preset: self.viewport.set_view_preset(p))
             view_menu.addAction(act)
@@ -106,24 +148,31 @@ class MainWindow(QMainWindow):
         view_menu.addAction(checker_act)
         toolbar.addAction(checker_act)
 
+    def _set_uv_pixmap(self, tex: TextureData) -> None:
+        qimg = QImage(
+            tex.pixels.data,
+            tex.width,
+            tex.height,
+            tex.width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+        self.uv_preview_label.setPixmap(QPixmap.fromImage(qimg))
+
     def load_obj_file(self, path: str | Path) -> None:
         """Load an OBJ file into the core Mesh/UV engines and update 3D + UV previews."""
-        mesh = load_obj(path)
+        raw_mesh = load_obj(path)
+        mesh = extract_group(raw_mesh, "body") if "body" in raw_mesh.group_names else raw_mesh
         self._mesh = mesh
+        self._split = None
+        self._uv_report = None
+        self.analysis_label.setText("")
+        self.mode_combo.setCurrentText("Original")
         self.viewport.set_mesh(mesh)
 
         if mesh.has_uvs:
             self._uv_map = extract_uv_map(mesh)
             stats = analyze_uv_stats(self._uv_map)
-            uv_img = render_uv_layout_image(self._uv_map, size=320)
-            qimg = QImage(
-                uv_img.pixels.data,
-                uv_img.width,
-                uv_img.height,
-                uv_img.width * 4,
-                QImage.Format.Format_RGBA8888,
-            ).copy()
-            self.uv_preview_label.setPixmap(QPixmap.fromImage(qimg))
+            self._set_uv_pixmap(render_uv_layout_image(self._uv_map, size=320))
             self.info_label.setText(
                 f"Model: {mesh.name}\n"
                 f"Vertices: {mesh.vertex_count} | Faces: {mesh.face_count}\n"
@@ -138,6 +187,31 @@ class MainWindow(QMainWindow):
             )
 
         self.statusBar().showMessage(f"Loaded {Path(path).name}")
+
+    def run_head_body_split(self) -> None:
+        """Split current mesh into Head/Body, run UV analysis, and update previews."""
+        if self._mesh is None:
+            return
+        try:
+            split = split_head_and_body(self._mesh)
+            self._split = split
+            self.viewport.set_split_result(split)
+            self.mode_combo.setCurrentText("Combined")
+
+            if split.head_mesh.has_uvs and split.body_mesh.has_uvs:
+                report = analyze_split_uvs(split)
+                self._uv_report = report
+                self._set_uv_pixmap(render_head_body_uv_map(split, size=320))
+                self.analysis_label.setText(format_uv_analysis_report(report))
+
+            self.statusBar().showMessage(
+                f"Split complete: Head={split.head_mesh.face_count} faces, "
+                f"Body={split.body_mesh.face_count} faces, "
+                f"Neck Seam={split.neck_boundary.boundary_vertex_count} verts"
+            )
+        except Human2SLError as exc:
+            logger.exception("Head/Body split failed")
+            QMessageBox.critical(self, "Split Error", str(exc))
 
     def load_texture_file(self, path: str | Path) -> None:
         """Load an image texture and bind it to the 3D viewport."""

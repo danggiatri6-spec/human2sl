@@ -12,14 +12,19 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from human2sl.core.models import MeshData, TextureData
+from human2sl.core.split_engine import HeadBodySplitResult
 
 
 class GLViewport(QOpenGLWidget):
-    """Independent 3D viewport supporting orbit, pan, zoom, presets, wireframe, and textures."""
+    """Independent 3D viewport supporting orbit, pan, zoom, head/body modes, and neck seam."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._mesh: Optional[MeshData] = None
+        self._split: Optional[HeadBodySplitResult] = None
+        self._display_mode: str = "original"  # original | head | body | combined
+        self._show_neck_seam: bool = False
+
         self._texture: Optional[TextureData] = None
         self._gl_tex_id: Optional[int] = None
         self._texture_dirty: bool = False
@@ -37,12 +42,34 @@ class GLViewport(QOpenGLWidget):
     def set_mesh(self, mesh: MeshData) -> None:
         """Load a MeshData object and frame the camera on its bounding box."""
         self._mesh = mesh
+        self._split = None
+        self._display_mode = "original"
+        self._frame_mesh(mesh)
+        self.update()
+
+    def set_split_result(self, split: Optional[HeadBodySplitResult]) -> None:
+        """Attach HeadBodySplitResult for head/body/combined/neck-seam preview."""
+        self._split = split
+        if split is not None:
+            self._display_mode = "combined"
+        self.update()
+
+    def set_display_mode(self, mode: str) -> None:
+        """Set display mode: 'original', 'head', 'body', or 'combined'."""
+        if mode in ("original", "head", "body", "combined"):
+            self._display_mode = mode
+            self.update()
+
+    def set_show_neck_seam(self, enabled: bool) -> None:
+        self._show_neck_seam = enabled
+        self.update()
+
+    def _frame_mesh(self, mesh: MeshData, zoom_factor: float = 1.6) -> None:
         bmin, bmax = mesh.bounding_box()
         center = (bmin + bmax) * 0.5
         extent = float(np.linalg.norm(bmax - bmin))
         self._target = center.astype(np.float32)
-        self._distance = max(extent * 1.6, 0.5)
-        self.update()
+        self._distance = max(extent * zoom_factor, 0.3)
 
     def set_texture(self, texture: Optional[TextureData]) -> None:
         """Bind a TextureData buffer to the 3D mesh."""
@@ -55,15 +82,23 @@ class GLViewport(QOpenGLWidget):
         self.update()
 
     def set_view_preset(self, preset: str) -> None:
-        """Snap camera to 'front', 'back', 'side', or 'reset'."""
+        """Snap camera to 'front', 'back', 'side', 'face', or 'reset'."""
         presets = {
             "front": (0.0, 5.0),
             "back": (180.0, 5.0),
             "side": (90.0, 5.0),
             "reset": (25.0, 15.0),
         }
-        if preset in presets:
+        if preset == "face":
+            self._yaw, self._pitch = (10.0, 5.0)
+            target_mesh = self._split.head_mesh if self._split is not None else self._mesh
+            if target_mesh is not None:
+                self._frame_mesh(target_mesh, zoom_factor=1.4)
+            self.update()
+        elif preset in presets:
             self._yaw, self._pitch = presets[preset]
+            if preset == "reset" and self._mesh is not None:
+                self._frame_mesh(self._mesh)
             self.update()
 
     # --- OpenGL lifecycle ---
@@ -84,7 +119,7 @@ class GLViewport(QOpenGLWidget):
         GL.glMatrixMode(GL.GL_PROJECTION)
         GL.glLoadIdentity()
         aspect = max(w, 1) / max(h, 1)
-        gluPerspective(45.0, aspect, 0.05, 100.0)
+        gluPerspective(45.0, aspect, 0.05, 200.0)
         GL.glMatrixMode(GL.GL_MODELVIEW)
 
     def paintGL(self) -> None:
@@ -116,8 +151,15 @@ class GLViewport(QOpenGLWidget):
             self._upload_texture()
             self._texture_dirty = False
 
-        if self._mesh is not None and self._mesh.face_count > 0:
-            self._draw_mesh(self._mesh)
+        if self._split is not None and self._display_mode != "original":
+            if self._display_mode in ("body", "combined"):
+                self._draw_mesh(self._split.body_mesh, color=(0.70, 0.80, 0.92))
+            if self._display_mode in ("head", "combined"):
+                self._draw_mesh(self._split.head_mesh, color=(0.95, 0.82, 0.68))
+            if self._show_neck_seam:
+                self._draw_neck_seam(self._split)
+        elif self._mesh is not None and self._mesh.face_count > 0:
+            self._draw_mesh(self._mesh, color=(0.88, 0.85, 0.82))
 
     def _upload_texture(self) -> None:
         if self._gl_tex_id is not None:
@@ -158,18 +200,32 @@ class GLViewport(QOpenGLWidget):
         GL.glEnd()
         GL.glEnable(GL.GL_LIGHTING)
 
-    def _draw_mesh(self, mesh: MeshData) -> None:
+    def _draw_neck_seam(self, split: HeadBodySplitResult) -> None:
+        pts = split.neck_boundary.positions
+        if pts.shape[0] == 0:
+            return
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glPointSize(6.0)
+        GL.glColor3f(0.15, 0.95, 0.85)
+        GL.glBegin(GL.GL_POINTS)
+        for p in pts:
+            GL.glVertex3fv(p)
+        GL.glEnd()
+        GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_mesh(self, mesh: MeshData, color=(0.88, 0.85, 0.82)) -> None:
         use_tex = self._gl_tex_id is not None and mesh.has_uvs
         if use_tex:
             GL.glEnable(GL.GL_TEXTURE_2D)
             GL.glBindTexture(GL.GL_TEXTURE_2D, self._gl_tex_id)
+            GL.glColor3f(1.0, 1.0, 1.0)
         else:
             GL.glDisable(GL.GL_TEXTURE_2D)
+            GL.glColor3f(*color)
 
         GL.glPolygonMode(
             GL.GL_FRONT_AND_BACK, GL.GL_LINE if self._wireframe else GL.GL_FILL
         )
-        GL.glColor3f(0.88, 0.85, 0.82)
 
         pos = mesh.positions
         uvs = mesh.uvs
@@ -223,5 +279,5 @@ class GLViewport(QOpenGLWidget):
     def wheelEvent(self, event) -> None:
         delta = event.angleDelta().y()
         factor = 0.9 if delta > 0 else 1.1
-        self._distance = max(0.2, min(50.0, self._distance * factor))
+        self._distance = max(0.2, min(100.0, self._distance * factor))
         self.update()

@@ -24,7 +24,12 @@ class MeshData:
         face_vertex_indices: Int32 array of shape (F, 3) referencing `positions`.
         face_uv_indices: Optional Int32 array of shape (F, 3) referencing `uvs`.
         face_normal_indices: Optional Int32 array of shape (F, 3) referencing `normals`.
-        material_names: Optional per-face material index or name list.
+        group_names: Ordered list of group names (from OBJ `g`).
+        face_group_indices: Optional Int32 array of shape (F,) referencing `group_names`.
+        material_names: Ordered list of material names (from OBJ `usemtl`).
+        face_material_indices: Optional Int32 array of shape (F,) referencing `material_names`.
+        source_vertex_indices: Optional Int32 array of shape (V,) mapping to parent mesh vertex indices.
+        source_uv_indices: Optional Int32 array of shape (T,) mapping to parent mesh UV indices.
     """
 
     name: str
@@ -36,7 +41,12 @@ class MeshData:
     )
     face_uv_indices: Optional[NDArray[np.int32]] = None
     face_normal_indices: Optional[NDArray[np.int32]] = None
+    group_names: List[str] = field(default_factory=list)
+    face_group_indices: Optional[NDArray[np.int32]] = None
     material_names: List[str] = field(default_factory=list)
+    face_material_indices: Optional[NDArray[np.int32]] = None
+    source_vertex_indices: Optional[NDArray[np.int32]] = None
+    source_uv_indices: Optional[NDArray[np.int32]] = None
 
     @property
     def vertex_count(self) -> int:
