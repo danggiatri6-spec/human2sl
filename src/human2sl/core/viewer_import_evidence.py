@@ -1,0 +1,146 @@
+"""Local evidence collector for a real Second Life Viewer DAE import attempt.
+
+This verifies captured importer diagnostics, not visual preview correctness,
+server upload acceptance, or in-world deformation.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+
+COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
+FATAL_MARKERS = (
+    "Skinning disabled due to too many joints",
+    "Skinning disabled due to unknown joints",
+    "Unrecognized joint name",
+    "Could not verify controller",
+    "ParsingError",
+    "ERROR_PARSING",
+    "TooManyJoint",
+    "UnknownJoints",
+    "No visual scene",
+    "Invalid position array size",
+    "unable to parse bone offsets",
+)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_viewer_import_evidence(
+    dae_path: str | Path,
+    viewer_log_path: str | Path,
+    importer_log_path: str | Path,
+    *,
+    viewer_build: str = "unspecified",
+) -> dict[str, Any]:
+    """Compare DAE controller count with Viewer logs and produce a local report."""
+    dae = Path(dae_path)
+    viewer_log = Path(viewer_log_path)
+    importer_log = Path(importer_log_path)
+    for path, label in (
+        (dae, "DAE"),
+        (viewer_log, "Second Life Viewer log"),
+        (importer_log, "Importer debug log"),
+    ):
+        if not path.is_file():
+            raise FileNotFoundError(f"{label} file does not exist: {path}")
+
+    root = ET.parse(dae).getroot()
+    controller_count = len(root.findall(f".//{{{COLLADA_NS}}}controller"))
+    viewer_text = viewer_log.read_text(encoding="utf-8", errors="replace")
+    importer_text = importer_log.read_text(encoding="utf-8", errors="replace")
+
+    model_names = re.findall(r"^Model name:\s*(.+)$", importer_text, re.MULTILINE)
+    skin_weight_counts = [
+        int(value) for value in re.findall(r"^Skin Weights count:\s*(\d+)\s*$", importer_text, re.MULTILINE)
+    ]
+    position_sections = len(re.findall(r"^Positions for model:", importer_text, re.MULTILINE))
+    weight_sections = len(re.findall(r"^Weights for model:", importer_text, re.MULTILINE))
+    fatal_matches = sorted({
+        marker
+        for marker in FATAL_MARKERS
+        if marker.casefold() in (viewer_text + "\n" + importer_text).casefold()
+    })
+
+    viewer_parser_log_present = (
+        "Collada Importer Version:" in viewer_text
+        and "Dae version" in viewer_text
+    )
+    model_count_matches_dae = controller_count > 0 and len(model_names) == controller_count
+    skin_weights_present = (
+        len(skin_weight_counts) == len(model_names)
+        and bool(skin_weight_counts)
+        and all(count > 0 for count in skin_weight_counts)
+    )
+    debug_geometry_dump_present = position_sections > 0 and weight_sections > 0
+    no_fatal_importer_errors = not fatal_matches
+    checks = {
+        "viewer_parser_log_present": viewer_parser_log_present,
+        "model_count_matches_dae": model_count_matches_dae,
+        "skin_weights_present_for_every_model": skin_weights_present,
+        "debug_geometry_dump_present": debug_geometry_dump_present,
+        "no_fatal_importer_errors": no_fatal_importer_errors,
+    }
+    return {
+        "schema_version": 1,
+        "viewer_build": viewer_build,
+        "dae_file": dae.name,
+        "dae_sha256": _sha256(dae),
+        "viewer_log_file": viewer_log.name,
+        "viewer_log_sha256": _sha256(viewer_log),
+        "importer_log_file": importer_log.name,
+        "importer_log_sha256": _sha256(importer_log),
+        "dae_controller_count": controller_count,
+        "viewer_model_count": len(model_names),
+        "model_names": model_names,
+        "skin_weights_counts": skin_weight_counts,
+        "debug_position_sections": position_sections,
+        "debug_weight_sections": weight_sections,
+        "fatal_markers": fatal_matches,
+        "checks": checks,
+        "viewer_import_log_checks_passed": all(checks.values()),
+        # Logs alone cannot certify the preview, upload service, or deformation.
+        "viewer_preview_manually_verified": False,
+        "viewer_import_verified": False,
+        "server_upload_verified": False,
+        "in_world_deformation_verified": False,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Validate Second Life Viewer importer logs against a human2sl DAE."
+    )
+    parser.add_argument("--dae", required=True, type=Path)
+    parser.add_argument("--viewer-log", required=True, type=Path)
+    parser.add_argument("--importer-log", required=True, type=Path)
+    parser.add_argument("--viewer-build", default="unspecified")
+    parser.add_argument("--output", type=Path, default=Path("viewer-import-evidence.json"))
+    args = parser.parse_args()
+
+    report = build_viewer_import_evidence(
+        args.dae,
+        args.viewer_log,
+        args.importer_log,
+        viewer_build=args.viewer_build,
+    )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["viewer_import_log_checks_passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
