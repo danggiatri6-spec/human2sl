@@ -254,6 +254,20 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     assert int(joint_array.attrib["count"]) <= 110
     assert int(joint_array.attrib["count"]) >= 11
     assert viewer_audit["controllers"][0]["legacy_rig_ready"] is True
+
+    # Reproduce the Viewer depth-first joint-render-data and pivot slot layout
+    # for the actual per-region skin palette, including Viewer-owned mRoot.
+    from human2sl.core.viewer_palette import build_viewer_joint_palette
+
+    viewer_palette = build_viewer_joint_palette(
+        target_skeleton, joint_array.text.split()
+    )
+    assert len(viewer_palette.entries) == viewer_palette.world_matrices.shape[0]
+    assert len(viewer_palette.entries) == viewer_palette.skin_offsets.shape[0]
+    assert viewer_palette.entries[0].bone_name == "__viewer_avatar_root__"
+    assert viewer_palette.entries[0].skin_joint_name is None
+    assert viewer_palette.skin_offsets.shape[0] > len(joint_array.text.split())
+
     export_manifest = {
         "region": region,
         "dae_file": dae_path.name,
@@ -270,6 +284,9 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         "max_bind_identity_error": viewer_audit["controllers"][0]["max_bind_identity_error"],
         "max_weight_sum_error": viewer_audit["controllers"][0]["max_weight_sum_error"],
         "max_influences": viewer_audit["controllers"][0]["max_positive_influences"],
+        "viewer_render_entry_count": len(viewer_palette.entries),
+        "viewer_pivot_slot_count": int(viewer_palette.skin_offsets.shape[0]),
+        "viewer_avatar_root_entry": viewer_palette.entries[0].bone_name,
         "viewer_import_verified": viewer_audit["viewer_import_verified"],
     }
     manifest_path = collada_dir / f"{region}-export-manifest.json"
