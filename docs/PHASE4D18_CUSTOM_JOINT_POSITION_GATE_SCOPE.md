@@ -39,3 +39,22 @@ This does not mean custom joint-position upload has been implemented or
 verified. It only reports that the scene skeleton contains the required
 names; custom bind-offset serialization and actual Viewer upload behavior
 remain separate work.
+
+
+## Verified CI evidence
+
+Latest full test run for this correction: **128 passed, 13 skipped, 6
+warnings** (run `47671839755`, branch HEAD `45d7802d`).
+
+The downloaded real-asset manifests report:
+
+| Region | Vertices | Skin JOINTs | Scene JOINTs | Legacy gate | 19-name scene gate |
+|---|---:|---:|---:|---|---|
+| Head | 1,132 | 22 | 133 | pass | pass |
+| Upper | 2,211 | 55 | 133 | pass | pass |
+| Lower | 977 | 14 | 133 | pass | pass |
+
+All three also report complete scene-joint mapping, maximum four positive
+influences, weight-sum error approximately `1.0e-6`, and bind identity error
+below `4.5e-16`. These are generated-file and static-audit measurements;
+`viewer_import_verified` remains false.
