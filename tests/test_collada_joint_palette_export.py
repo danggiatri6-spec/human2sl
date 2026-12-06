@@ -3,6 +3,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from human2sl.core.coordinate_engine import CoordinateSystem
+from human2sl.core.collada_viewer_audit import audit_collada_skin_for_viewer
 from human2sl.core.export_engine import SLExportPackage, export_sl_collada
 from human2sl.core.models import MeshData, WeightData
 from human2sl.core.skeleton_engine import BentoBone, BentoSkeleton
@@ -45,6 +46,12 @@ def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(t
         output_dir=tmp_path, asset_name="compact_palette",
     )
     path = export_sl_collada(package)
+    audit = audit_collada_skin_for_viewer(path)
+    assert audit[\"skinned\"] is True
+    assert audit[\"controllers\"][0][\"joint_count\"] == 2
+    assert audit[\"controllers\"][0][\"max_positive_influences\"] == 2
+    assert audit[\"controllers\"][0][\"max_bind_identity_error\"] < 2e-4
+    assert audit[\"viewer_import_verified\"] is False
     root = ET.parse(path).getroot()
     ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 
@@ -64,3 +71,64 @@ def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(t
     # Export compacts a copy; the caller's original palette remains untouched.
     assert package.weights.bone_names == ["mTorso", "mChest", "mNeck", "mHead", "unused_joint"]
     assert SL_MAX_JOINTS_PER_MESH_OBJECT == 110
+
+
+
+def test_viewer_audit_rejects_corrupted_inverse_bind_matrix(tmp_path):
+    mesh = MeshData(
+        name="one_vertex",
+        positions=np.array([[0.0, 0.0, 0.0]], dtype=np.float32),
+        face_vertex_indices=np.zeros((0, 3), dtype=np.int32),
+    )
+    weights = WeightData(
+        bone_names=["mTorso", "mHead"],
+        vertex_bone_indices=np.array([[0, 0, 0, 1]], dtype=np.int32),
+        vertex_bone_weights=np.array([[0.2, 0.3, 0.0, 0.5]], dtype=np.float32),
+    )
+    path = export_sl_collada(SLExportPackage(
+        mesh=mesh, skeleton=_skeleton(), weights=weights,
+        output_dir=tmp_path, asset_name="bad_ibm",
+    ))
+    tree = ET.parse(path)
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    ibm = tree.find(".//c:float_array[@id='bad_ibm_skin_ibm_arr']", ns)
+    assert ibm is not None
+    values = ibm.text.split()
+    values[0] = str(float(values[0]) + 0.5)
+    ibm.text = " ".join(values)
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+    import pytest
+    from human2sl.logging_config import ValidationError
+
+    with pytest.raises(ValidationError, match="inverse-bind"):
+        audit_collada_skin_for_viewer(path)
+
+
+def test_viewer_audit_rejects_vertex_weights_stream_count_mismatch(tmp_path):
+    mesh = MeshData(
+        name="one_vertex",
+        positions=np.array([[0.0, 0.0, 0.0]], dtype=np.float32),
+        face_vertex_indices=np.zeros((0, 3), dtype=np.int32),
+    )
+    weights = WeightData(
+        bone_names=["mTorso", "mHead"],
+        vertex_bone_indices=np.array([[0, 0, 0, 1]], dtype=np.int32),
+        vertex_bone_weights=np.array([[0.2, 0.3, 0.0, 0.5]], dtype=np.float32),
+    )
+    path = export_sl_collada(SLExportPackage(
+        mesh=mesh, skeleton=_skeleton(), weights=weights,
+        output_dir=tmp_path, asset_name="bad_stream",
+    ))
+    tree = ET.parse(path)
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    vcount = tree.find(".//c:vertex_weights/c:vcount", ns)
+    assert vcount is not None
+    vcount.text = "3"
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+    import pytest
+    from human2sl.logging_config import ValidationError
+
+    with pytest.raises(ValidationError, match="vcount"):
+        audit_collada_skin_for_viewer(path)
