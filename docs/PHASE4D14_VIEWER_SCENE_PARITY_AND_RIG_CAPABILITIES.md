@@ -27,8 +27,9 @@ mean the custom joint-position upload feature is enabled.
   - `legacy_rig_ready`: all 11 names needed for standard skin-weight upload;
   - `scene_joint_mapping_complete`: every scene joint has the expected
     transform node structure;
-  - `joint_position_upload_ready`: all 19 names needed for custom joint
-    position upload are present in the skin JOINT list.
+  - `joint_position_name_gate_passed`: all 19 names needed by the Viewer custom
+    joint-position name gate are present in the skin JOINT list. This does not
+    validate the alternate bind matrices or certify the custom upload path.
 
 The project currently targets standard skin weights. A false
 `joint_position_upload_ready` is an explicit capability boundary, not a
