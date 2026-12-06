@@ -246,7 +246,7 @@ def run_full_avatar_skin_pipeline(
     mh_head = apply_transform_to_mesh(split_hb.head_mesh, tf)
     mh_body = apply_transform_to_mesh(split_hb.body_mesh, tf)
     mh_upper, _ = split_body_upper_lower(mh_body, waist_ratio=0.62)
-    _, mh_lower = split_body_upper_lower(mh_body, waist_ratio=0.55)
+    _, mh_lower = split_body_upper_lower(mh_body, waist_ratio=0.72)
 
     specs = {
         "head": (mh_head, sl_dir / "head" / "avatar_head.llm", 0.04, False, [ProtectedUVRegion("face_center", 0.30, 0.70, 0.35, 0.72)]),

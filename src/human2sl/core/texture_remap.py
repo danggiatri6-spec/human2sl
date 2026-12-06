@@ -117,6 +117,31 @@ def _dilate_uv_padding(
         out[new_pixels] = np.clip(accum[new_pixels] / count[new_pixels, None], 0, 255).astype(np.uint8)
         filled |= new_pixels
 
+    # RGB-only edge bleed into transparent UV margin (preserves alpha=0 while preventing
+    # black bilinear/mipmap seam lines in 3D viewers & Second Life).
+    if keep_native_blank_transparent:
+        rgb_filled = filled.copy()
+        for _ in range(16):
+            if np.all(rgb_filled):
+                break
+            accum_rgb = np.zeros((h, w, 3), dtype=np.float32)
+            cnt_rgb = np.zeros((h, w), dtype=np.int32)
+            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                sy0, sy1 = max(0, -dy), min(h, h - dy)
+                sx0, sx1 = max(0, -dx), min(w, w - dx)
+                ty0, ty1 = max(0, dy), min(h, h + dy)
+                tx0, tx1 = max(0, dx), min(w, w + dx)
+                src_ok = rgb_filled[sy0:sy1, sx0:sx1]
+                accum_rgb[ty0:ty1, tx0:tx1][src_ok] += out[sy0:sy1, sx0:sx1, :3][src_ok]
+                cnt_rgb[ty0:ty1, tx0:tx1] += src_ok.astype(np.int32)
+            bleed = (~rgb_filled) & (cnt_rgb > 0)
+            if protected_mask is not None:
+                bleed &= ~protected_mask
+            if not np.any(bleed):
+                break
+            out[bleed, :3] = np.clip(accum_rgb[bleed] / cnt_rgb[bleed, None], 0, 255).astype(np.uint8)
+            rgb_filled |= bleed
+
     return out, filled
 
 
