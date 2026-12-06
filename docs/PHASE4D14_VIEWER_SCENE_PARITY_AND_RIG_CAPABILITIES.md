@@ -28,7 +28,7 @@ mean the custom joint-position upload feature is enabled.
   - `scene_joint_mapping_complete`: every scene joint has the expected
     transform node structure;
   - `joint_position_name_gate_passed`: all 19 names needed by the Viewer custom
-    joint-position name gate are present in the skin JOINT list. This does not
+    joint-position scene-skeleton gate are present in the skin JOINT list. This does not
     validate the alternate bind matrices or certify the custom upload path.
 
 The project currently targets standard skin weights. A false
@@ -41,3 +41,12 @@ This is a static source-aligned readiness audit. It does not prove that the
 Viewer UI has accepted the file, that a server upload succeeds, or that
 in-world deformations are correct. The custom joint-position path remains
 unimplemented and needs separate bind-offset and alternate-bind-matrix work.
+
+
+## Clarification — custom joint-position gate
+
+The 19 required names belong to the COLLADA scene skeleton check. They must
+not be required in each mesh controller's skin JOINT palette: a mesh may not
+weight elbows or wrists while the complete scene skeleton still contains
+those joints. The audit and manifests therefore evaluate this capability
+against scene JOINT nodes, separately from the 11-name legacy skin palette.
