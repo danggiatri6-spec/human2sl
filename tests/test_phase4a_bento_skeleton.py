@@ -91,10 +91,86 @@ def test_real_makehuman_skeleton_conversion_and_bento_mapping() -> None:
     res = map_makehuman_to_sl_skeleton(mh_aligned, sl_skel)
     assert res.mapped_count == 65
     assert res.unmapped_count == 68
-    assert res.entries["mPelvis"].mapping_method == "direct_name"
+    assert res.entries["mPelvis"].mapping_method == "alias_match"
     assert res.entries["mHandThumb1Left"].mapping_method == "direct_name"
     assert res.entries["mFootLeft"].mapping_method == "multi_source"
     # Creature bones honestly marked unmappable
     for creature_bone in ("mTail1", "mWing1Left", "mHindLimb1Left"):
         assert res.entries[creature_bone].mapping_method == "unmappable"
         assert res.entries[creature_bone].needs_manual_calibration is True
+
+
+def test_coordinate_conversion_preserves_full_hierarchy_with_rotated_parent() -> None:
+    from human2sl.core.skeleton_engine import _make_mat4
+
+    root_local = _make_mat4((1.0, 2.0, 3.0), (0.0, 0.0, 90.0))
+    child_local = _make_mat4((2.0, 0.0, 0.0), (0.0, 45.0, 0.0))
+    root = BentoBone(name="root", children=["child"], local_transform=root_local)
+    child = BentoBone(name="child", parent="root", local_transform=child_local)
+    skel = BentoSkeleton(
+        "rotated", "1.0", CoordinateSystem.MAKEHUMAN_Y_UP,
+        bones={"root": root, "child": child}, root_bone="root"
+    )
+    skel.validate_hierarchy()
+    skel.recompute_global_transforms()
+
+    basis = np.array([[0, 0, 1], [-1, 0, 0], [0, 1, 0]], dtype=np.float32)
+    tf = Transform3D(
+        basis, 0.1, np.array([0.4, -0.2, 0.7], dtype=np.float32),
+        CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+    )
+    converted = convert_skeleton_coordinate_system(skel, tf)
+    expected_child_pos = tf.apply(
+        np.asarray([skel.bones["child"].world_position], dtype=np.float32)
+    )[0]
+    assert np.allclose(converted.bones["child"].world_position, expected_child_pos, atol=1e-5)
+    assert not np.allclose(
+        converted.bones["child"].local_transform[:3, 3],
+        expected_child_pos - np.asarray(converted.bones["root"].world_position),
+        atol=1e-4,
+    )
+    rebuilt = converted.bones["root"].global_transform @ converted.bones["child"].local_transform
+    assert np.allclose(rebuilt, converted.bones["child"].global_transform, atol=2e-5)
+
+    roundtrip = convert_skeleton_coordinate_system(converted, tf.inverse())
+    assert np.allclose(
+        roundtrip.bones["child"].global_transform,
+        skel.bones["child"].global_transform,
+        atol=2e-5,
+    )
+    assert np.allclose(
+        converted.bones["child"].global_transform @ converted.bones["child"].inverse_bind_transform,
+        np.eye(4),
+        atol=2e-5,
+    )
+
+
+def test_rotation_error_is_relative_angle_not_euler_vector_length() -> None:
+    from human2sl.core.skeleton_mapping import _rotation_error_degrees
+
+    identity = np.eye(4, dtype=np.float32)
+    rotated = np.eye(4, dtype=np.float32)
+    angle = np.radians(30.0)
+    rotated[:3, :3] = np.array([
+        [np.cos(angle), -np.sin(angle), 0.0],
+        [np.sin(angle), np.cos(angle), 0.0],
+        [0.0, 0.0, 1.0],
+    ], dtype=np.float32)
+    assert _rotation_error_degrees(identity, identity) == pytest.approx(0.0, abs=1e-5)
+    assert _rotation_error_degrees(identity, rotated) == pytest.approx(30.0, abs=1e-4)
+
+
+def test_makehuman_missing_joint_is_rejected_not_origin_fallback(tmp_path: Path) -> None:
+    from human2sl.core.skeleton_engine import load_makehuman_skeleton
+    from human2sl.core.models import MeshData
+
+    rig = {
+        "name": "bad_rig",
+        "bones": {"root": {"head": "missing", "tail": "tail", "parent": None}},
+        "joints": {"tail": [0]}
+    }
+    rig_path = tmp_path / "bad.mhskel"
+    rig_path.write_text(__import__("json").dumps(rig), encoding="utf-8")
+    mesh = MeshData(name="fixture", positions=np.array([[0.0, 0.0, 0.0]], dtype=np.float32))
+    with pytest.raises(ValidationError, match="no 'head' joint definition"):
+        load_makehuman_skeleton(rig_path, mesh)

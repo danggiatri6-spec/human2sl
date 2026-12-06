@@ -16,13 +16,14 @@ class BoneMappingEntry:
 
     sl_bone: str
     mh_source_bones: Tuple[str, ...]
-    mapping_method: str       # 'direct_name' | 'anatomical_position' | 'multi_source' | 'unmappable'
+    mapping_method: str       # 'alias_match' | 'anatomical_position' | 'multi_source' | 'unmappable'
     confidence: float         # [0.0, 1.0]
     position_error_m: float
     rotation_diff_deg: float
     needs_manual_calibration: bool
     sl_group: str = ""
     notes: str = ""
+    source_reuse: bool = False
 
 
 @dataclass
@@ -105,6 +106,23 @@ for _sl_f, _mh_f in _FINGER_PAIRS:
             )
 
 
+def _rotation_error_degrees(source_global: np.ndarray, target_global: np.ndarray) -> float:
+    """Return geodesic angular distance between two global bone orientations."""
+    def proper_rotation(matrix: np.ndarray) -> np.ndarray:
+        u, _, vt = np.linalg.svd(np.asarray(matrix, dtype=np.float64))
+        r = u @ vt
+        if np.linalg.det(r) < 0:
+            u[:, -1] *= -1
+            r = u @ vt
+        return r
+
+    rs = proper_rotation(source_global[:3, :3])
+    rt = proper_rotation(target_global[:3, :3])
+    relative = rt.T @ rs
+    cosine = float(np.clip((np.trace(relative) - 1.0) * 0.5, -1.0, 1.0))
+    return float(np.degrees(np.arccos(cosine)))
+
+
 def map_makehuman_to_sl_skeleton(
     mh_skeleton: BentoSkeleton,
     sl_skeleton: BentoSkeleton,
@@ -141,9 +159,20 @@ def map_makehuman_to_sl_skeleton(
         sl_pos = np.array(sl_bone.world_position, dtype=np.float32)
         pos_err = float(np.linalg.norm(mh_pos - sl_pos))
 
-        rot_diff = float(np.linalg.norm(np.array(sl_bone.bind_rotation, dtype=np.float32)))
+        source_rotation = np.eye(4, dtype=np.float32)
+        source_rotation[:3, :3] = mh_skeleton.bones[mh_names[0]].global_transform[:3, :3]
+        rot_diff = _rotation_error_degrees(source_rotation, sl_bone.global_transform)
         needs_cal = pos_err > 0.08 or conf < 0.80
 
+        reuse_count = sum(
+            1 for other in _MH_TO_SL_TABLE.values()
+            if any(source in mh_names for source in other[0])
+        )
+        mapping_notes = (
+            f"Source reuse detected ({reuse_count} SL targets reference at least one "
+            "of these MakeHuman bones); do not treat this as a one-to-one weight map."
+            if reuse_count > 1 else ""
+        )
         entries[sl_name] = BoneMappingEntry(
             sl_bone=sl_name,
             mh_source_bones=mh_names,
@@ -153,6 +182,8 @@ def map_makehuman_to_sl_skeleton(
             rotation_diff_deg=rot_diff,
             needs_manual_calibration=needs_cal,
             sl_group=sl_bone.group,
+            notes=mapping_notes,
+            source_reuse=reuse_count > 1,
         )
         sl_bone.mapped_source_bone = "+".join(mh_names)
         sl_bone.mapping_status = method

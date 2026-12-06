@@ -30,9 +30,16 @@ def _euler_xyz_deg_to_mat3(rot_deg: Tuple[float, float, float]) -> NDArray[np.fl
     return (rz_m @ ry_m @ rx_m).astype(np.float32)
 
 
-def _make_mat4(pos: Tuple[float, float, float], rot_deg: Tuple[float, float, float]) -> NDArray[np.float32]:
+def _make_mat4(
+    pos: Tuple[float, float, float],
+    rot_deg: Tuple[float, float, float],
+    scale: Tuple[float, float, float] = (1.0, 1.0, 1.0),
+) -> NDArray[np.float32]:
+    """Build a local affine transform using Rz @ Ry @ Rx followed by local scale."""
     mat = np.eye(4, dtype=np.float32)
-    mat[:3, :3] = _euler_xyz_deg_to_mat3(rot_deg)
+    mat[:3, :3] = _euler_xyz_deg_to_mat3(rot_deg) @ np.diag(
+        np.asarray(scale, dtype=np.float32)
+    )
     mat[:3, 3] = np.asarray(pos, dtype=np.float32)
     return mat
 
@@ -71,6 +78,14 @@ class BentoBone:
     def world_position(self) -> Tuple[float, float, float]:
         p = self.global_transform[:3, 3]
         return (float(p[0]), float(p[1]), float(p[2]))
+
+    @property
+    def inverse_bind_transform(self) -> NDArray[np.float32]:
+        """Return the inverse bind matrix used by linear-blend skinning."""
+        try:
+            return np.linalg.inv(self.global_transform.astype(np.float64)).astype(np.float32)
+        except np.linalg.LinAlgError as exc:
+            raise ValidationError(f"Bone '{self.name}' has a singular bind transform.") from exc
 
 
 @dataclass
@@ -266,7 +281,7 @@ def load_sl_bento_skeleton(
                 pivot=pivot,
                 end=end,
                 scale=scale,
-                local_transform=_make_mat4(pos, rot),
+                local_transform=_make_mat4(pos, rot, scale),
                 group=child.attrib.get("group", ""),
                 support=child.attrib.get("support", "base"),
                 aliases=aliases,
@@ -305,20 +320,36 @@ def load_makehuman_skeleton(
     raw_bones = raw.get("bones", {})
     raw_joints = raw.get("joints", {})
 
-    def _joint_pos(j_name: str) -> NDArray[np.float32]:
-        v_ids = raw_joints.get(j_name, [])
-        if not v_ids:
-            return np.zeros(3, dtype=np.float32)
-        valid_ids = [int(i) for i in v_ids if 0 <= int(i) < base_mesh.vertex_count]
-        if not valid_ids:
-            return np.zeros(3, dtype=np.float32)
-        return base_mesh.positions[valid_ids].mean(axis=0).astype(np.float32)
+    def _joint_pos(j_name: str, bone_name: str, endpoint: str) -> NDArray[np.float32]:
+        if not j_name or j_name not in raw_joints:
+            raise ValidationError(
+                f"MakeHuman bone '{bone_name}' has no '{endpoint}' joint definition "
+                f"(joint={j_name!r}); refusing to substitute the origin."
+            )
+        raw_ids = raw_joints[j_name]
+        if not raw_ids:
+            raise ValidationError(
+                f"MakeHuman joint '{j_name}' for bone '{bone_name}' has no vertex indices."
+            )
+        try:
+            ids = [int(i) for i in raw_ids]
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(
+                f"MakeHuman joint '{j_name}' for bone '{bone_name}' contains a non-integer index."
+            ) from exc
+        invalid = [i for i in ids if i < 0 or i >= base_mesh.vertex_count]
+        if invalid:
+            raise ValidationError(
+                f"MakeHuman joint '{j_name}' for bone '{bone_name}' has out-of-range "
+                f"vertex indices: {invalid[:8]} (vertex_count={base_mesh.vertex_count})."
+            )
+        return base_mesh.positions[ids].mean(axis=0).astype(np.float32)
 
     world_heads: Dict[str, NDArray[np.float32]] = {}
     world_tails: Dict[str, NDArray[np.float32]] = {}
     for bname, binfo in raw_bones.items():
-        world_heads[bname] = _joint_pos(binfo.get("head", ""))
-        world_tails[bname] = _joint_pos(binfo.get("tail", ""))
+        world_heads[bname] = _joint_pos(binfo.get("head", ""), bname, "head")
+        world_tails[bname] = _joint_pos(binfo.get("tail", ""), bname, "tail")
 
     bones: Dict[str, BentoBone] = {}
     root_name: Optional[str] = None
@@ -360,39 +391,108 @@ def load_makehuman_skeleton(
     return skel
 
 
+def _rotation_only(matrix: NDArray[np.float32]) -> NDArray[np.float32]:
+    """Extract the closest proper rotation from a 3x3 matrix using SVD."""
+    u, _, vt = np.linalg.svd(np.asarray(matrix[:3, :3], dtype=np.float64))
+    rot = u @ vt
+    if np.linalg.det(rot) < 0:
+        u[:, -1] *= -1
+        rot = u @ vt
+    return rot.astype(np.float32)
+
+
+def _mat3_to_euler_xyz_deg(matrix: NDArray[np.float32]) -> Tuple[float, float, float]:
+    """Extract XYZ Euler angles for R = Rz @ Ry @ Rx."""
+    r = _rotation_only(matrix).astype(np.float64)
+    sy = float(np.clip(-r[2, 0], -1.0, 1.0))
+    y = float(np.arcsin(sy))
+    cy = float(np.cos(y))
+    if abs(cy) > 1e-7:
+        x = float(np.arctan2(r[2, 1], r[2, 2]))
+        z = float(np.arctan2(r[1, 0], r[0, 0]))
+    else:
+        x = float(np.arctan2(-r[1, 2], r[1, 1]))
+        z = 0.0
+    return tuple(float(v) for v in np.degrees([x, y, z]))
+
+
 def convert_skeleton_coordinate_system(
     skeleton: BentoSkeleton,
     transform: Transform3D,
 ) -> BentoSkeleton:
-    """Convert all bone world positions via Transform3D and recompute local/global matrices."""
+    """Convert complete bind transforms between coordinate bases.
+
+    Global joint positions receive the full similarity transform (including
+    translation). Bone orientations are basis-conjugated. Child local matrices
+    are then recovered with inverse(parent_global) @ child_global, so rotated
+    parents are handled correctly. Pivot/end vectors are transformed as
+    vectors (without the world translation).
+    """
+    if skeleton.coordinate_system != transform.source_system:
+        raise ValidationError(
+            f"Skeleton coordinate system {skeleton.coordinate_system} does not match "
+            f"transform source {transform.source_system}."
+        )
+    skeleton.validate_hierarchy()
+    skeleton.recompute_global_transforms()
+
+    basis = np.asarray(transform.rotation, dtype=np.float64)
+    if basis.shape != (3, 3) or not np.allclose(basis.T @ basis, np.eye(3), atol=1e-5):
+        raise ValidationError("Coordinate transform rotation must be an orthonormal 3x3 matrix.")
+    if transform.scale <= 0:
+        raise ValidationError("Skeleton coordinate conversion requires a positive scale.")
+
+    transformed_globals: Dict[str, NDArray[np.float32]] = {}
+    for bone in skeleton.traverse_preorder():
+        old_global = np.asarray(bone.global_transform, dtype=np.float64)
+        new_global = np.eye(4, dtype=np.float64)
+        new_global[:3, :3] = basis @ old_global[:3, :3] @ basis.T
+        old_pos = old_global[:3, 3].astype(np.float32)[None, :]
+        new_global[:3, 3] = transform.apply(old_pos)[0].astype(np.float64)
+        transformed_globals[bone.name] = new_global.astype(np.float32)
+
     new_bones: Dict[str, BentoBone] = {}
-    world_pos: Dict[str, NDArray[np.float32]] = {}
+    for bone in skeleton.traverse_preorder():
+        target_global = transformed_globals[bone.name]
+        if bone.parent is None:
+            target_local = target_global.copy()
+        else:
+            parent_global = transformed_globals[bone.parent]
+            try:
+                target_local = np.linalg.solve(parent_global.astype(np.float64),
+                                               target_global.astype(np.float64)).astype(np.float32)
+            except np.linalg.LinAlgError as exc:
+                raise ValidationError(
+                    f"Cannot derive local transform for '{bone.name}': parent matrix is singular."
+                ) from exc
 
-    for bname, b in skeleton.bones.items():
-        wp = transform.apply(np.array([b.world_position], dtype=np.float32))[0]
-        world_pos[bname] = wp
+        local_rotation = _rotation_only(target_local)
+        local_scale = np.linalg.norm(target_local[:3, :3], axis=0)
+        local_scale = np.where(local_scale > 1e-8, local_scale, 1.0)
+        local_pos = target_local[:3, 3]
+        vector_basis = transform.scale * basis
+        pivot = vector_basis @ np.asarray(bone.pivot, dtype=np.float64)
+        end = vector_basis @ np.asarray(bone.end, dtype=np.float64)
 
-    for bname, b in skeleton.bones.items():
-        lpos = world_pos[bname] if b.parent is None else (world_pos[bname] - world_pos[b.parent])
-        pos_t = (float(lpos[0]), float(lpos[1]), float(lpos[2]))
-        new_bones[bname] = BentoBone(
-            name=b.name,
-            parent=b.parent,
-            children=list(b.children),
-            bind_position=pos_t,
-            bind_rotation=b.bind_rotation,
-            pivot=b.pivot,
-            end=b.end,
-            scale=b.scale,
-            local_transform=_make_mat4(pos_t, b.bind_rotation),
-            joint_limits=b.joint_limits,
-            group=b.group,
-            support=b.support,
-            aliases=list(b.aliases),
-            source=b.source,
-            confidence=b.confidence,
-            mapped_source_bone=b.mapped_source_bone,
-            mapping_status=b.mapping_status,
+        new_bones[bone.name] = BentoBone(
+            name=bone.name,
+            parent=bone.parent,
+            children=list(bone.children),
+            bind_position=tuple(float(v) for v in local_pos),
+            bind_rotation=_mat3_to_euler_xyz_deg(local_rotation),
+            pivot=tuple(float(v) for v in pivot),
+            end=tuple(float(v) for v in end),
+            scale=tuple(float(v) for v in local_scale),
+            local_transform=target_local.astype(np.float32),
+            global_transform=target_global.astype(np.float32),
+            joint_limits=bone.joint_limits,
+            group=bone.group,
+            support=bone.support,
+            aliases=list(bone.aliases),
+            source=bone.source,
+            confidence=bone.confidence,
+            mapped_source_bone=bone.mapped_source_bone,
+            mapping_status=bone.mapping_status,
         )
 
     converted = BentoSkeleton(
@@ -404,9 +504,16 @@ def convert_skeleton_coordinate_system(
         collision_volumes=list(skeleton.collision_volumes),
     )
     converted.validate_hierarchy()
+    # Matrices were computed directly from transformed globals; recomputation
+    # is also a consistency check against the derived child-local matrices.
+    expected = {k: v.copy() for k, v in transformed_globals.items()}
     converted.recompute_global_transforms()
+    for name, expected_global in expected.items():
+        if not np.allclose(converted.bones[name].global_transform, expected_global, atol=2e-5):
+            raise ValidationError(
+                f"Coordinate conversion produced inconsistent local/global transforms at '{name}'."
+            )
     return converted
-
 
 def validate_skeleton_for_sl(skeleton: SkeletonData | BentoSkeleton) -> List[str]:
     """Check skeleton compatibility against Second Life base bone names."""
