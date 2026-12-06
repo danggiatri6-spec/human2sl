@@ -1,0 +1,84 @@
+import numpy as np
+import pytest
+
+from human2sl.core.geometric_weight_transfer import transfer_weights_across_topology
+from human2sl.core.models import MeshData
+from human2sl.core.weight_transfer import MakeHumanWeights
+from human2sl.logging_config import ValidationError
+
+
+def _mesh(name, z, faces=None, reverse=False):
+    positions = np.asarray([
+        [0.0, 0.0, z],
+        [1.0, 0.0, z],
+        [1.0, 1.0, z],
+        [0.0, 1.0, z],
+    ], dtype=np.float32)
+    face_indices = np.asarray(faces if faces is not None else [[0, 1, 2], [0, 2, 3]], dtype=np.int32)
+    if reverse:
+        face_indices = face_indices[:, ::-1].copy()
+    return MeshData(name=name, positions=positions, face_vertex_indices=face_indices)
+
+
+def _weights():
+    return MakeHumanWeights(
+        groups={
+            "bone_A": (np.asarray([0, 1], dtype=np.int32), np.asarray([1.0, 1.0], dtype=np.float32)),
+            "bone_B": (np.asarray([2, 3], dtype=np.int32), np.asarray([1.0, 1.0], dtype=np.float32)),
+        },
+        vertex_count=4,
+        metadata={"license": "fixture"},
+    )
+
+
+def test_cross_topology_transfer_uses_barycentric_interpolation_and_normalizes():
+    source = _mesh("source", 0.0)
+    target = _mesh("target", 0.01)
+    result = transfer_weights_across_topology(source, target, _weights(), max_distance_m=0.05)
+
+    assert result.report.valid_vertices == 4
+    assert result.report.coverage_ratio == 1.0
+    assert result.weights.vertex_count == 4
+    assert result.weights.metadata["license"] == "fixture"
+
+    groups = result.weights.groups
+    a_indices, a_values = groups["bone_A"]
+    b_indices, b_values = groups["bone_B"]
+    a = np.zeros(4, dtype=np.float64)
+    b = np.zeros(4, dtype=np.float64)
+    a[a_indices] = a_values
+    b[b_indices] = b_values
+    np.testing.assert_allclose(a + b, np.ones(4), atol=1e-6)
+    # Source and target topology are equal in this fixture, so each vertex
+    # retains its original one-hot influence after barycentric projection.
+    np.testing.assert_allclose(a, [1.0, 1.0, 0.0, 0.0], atol=1e-6)
+    np.testing.assert_allclose(b, [0.0, 0.0, 1.0, 1.0], atol=1e-6)
+
+
+def test_cross_topology_transfer_rejects_normal_opposed_surface():
+    source = _mesh("source", 0.0)
+    target = _mesh("target", 0.01, reverse=True)
+    result = transfer_weights_across_topology(
+        source, target, _weights(), max_distance_m=0.05,
+        max_normal_angle_deg=45.0, orient_source_outward=False,
+        orient_target_outward=False,
+    )
+    assert result.report.valid_vertices == 0
+    assert result.report.invalid_reasons["no_normal_compatible_source_face"] == 4
+
+
+def test_cross_topology_transfer_keeps_distant_vertices_unweighted():
+    source = _mesh("source", 0.0)
+    target = _mesh("target", 0.2)
+    result = transfer_weights_across_topology(source, target, _weights(), max_distance_m=0.05)
+    assert result.report.valid_vertices == 0
+    assert result.report.invalid_reasons["distance_exceeded"] == 4
+    assert all(indices.size == 0 for indices, _ in result.weights.groups.values())
+
+
+def test_cross_topology_transfer_requires_exact_source_vertex_domain():
+    source = _mesh("source", 0.0)
+    target = _mesh("target", 0.01)
+    bad_weights = MakeHumanWeights(groups={}, vertex_count=3)
+    with pytest.raises(ValidationError, match="vertex domain"):
+        transfer_weights_across_topology(source, target, bad_weights)
