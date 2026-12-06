@@ -53,3 +53,17 @@ have exact render-entry/pivot-slot count parity. The tests also use a
 non-zero pelvis root pivot to ensure the child pivot is not silently treated
 as zero. The exported manifests explicitly retain
 `viewer_import_verified: false`.
+
+
+## Real region palette evidence (CI artifact 15996849073)
+
+| Region | Skin joints | Viewer render entries | Pivot slots | Virtual root |
+|---|---:|---:|---:|---|
+| Head | 22 | 35 | 35 | Present |
+| Upper | 55 | 95 | 95 | Present |
+| Lower | 14 | 22 | 22 | Present |
+
+The extra entries are Viewer-required helper/base-ancestor render entries,
+not additional skin JOINT names in the COLLADA controller. All three regions
+have one pivot slot per render entry. The 110-joint limit continues to apply
+to the mesh skin-joint list, not to the expanded helper-entry count.
