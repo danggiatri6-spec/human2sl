@@ -117,30 +117,16 @@ def _dilate_uv_padding(
         out[new_pixels] = np.clip(accum[new_pixels] / count[new_pixels, None], 0, 255).astype(np.uint8)
         filled |= new_pixels
 
-    # RGB-only edge bleed into transparent UV margin (preserves alpha=0 while preventing
-    # black bilinear/mipmap seam lines in 3D viewers & Second Life).
-    if keep_native_blank_transparent:
-        rgb_filled = filled.copy()
-        for _ in range(16):
-            if np.all(rgb_filled):
-                break
-            accum_rgb = np.zeros((h, w, 3), dtype=np.float32)
-            cnt_rgb = np.zeros((h, w), dtype=np.int32)
-            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                sy0, sy1 = max(0, -dy), min(h, h - dy)
-                sx0, sx1 = max(0, -dx), min(w, w - dx)
-                ty0, ty1 = max(0, dy), min(h, h + dy)
-                tx0, tx1 = max(0, dx), min(w, w + dx)
-                src_ok = rgb_filled[sy0:sy1, sx0:sx1]
-                accum_rgb[ty0:ty1, tx0:tx1][src_ok] += out[sy0:sy1, sx0:sx1, :3][src_ok]
-                cnt_rgb[ty0:ty1, tx0:tx1] += src_ok.astype(np.int32)
-            bleed = (~rgb_filled) & (cnt_rgb > 0)
-            if protected_mask is not None:
-                bleed &= ~protected_mask
-            if not np.any(bleed):
-                break
-            out[bleed, :3] = np.clip(accum_rgb[bleed] / cnt_rgb[bleed, None], 0, 255).astype(np.uint8)
-            rgb_filled |= bleed
+    # Exact nearest-pixel RGB-only edge bleed into transparent UV margin via SciPy EDT
+    # (preserves alpha=0 while eliminating black bilinear/mipmap seam lines in 3D viewers & SL).
+    if keep_native_blank_transparent and np.any(filled) and not np.all(filled):
+        from scipy.ndimage import distance_transform_edt
+
+        _, nearest_idx = distance_transform_edt(~filled, return_indices=True)
+        bleed = ~filled
+        if protected_mask is not None:
+            bleed = bleed & (~protected_mask)
+        out[bleed, :3] = out[nearest_idx[0][bleed], nearest_idx[1][bleed], :3]
 
     return out, filled
 
@@ -466,18 +452,10 @@ def bake_texture_3d(
     mh_uv1 = source_mesh.uvs[mh_fuv[:, 1]]
     mh_uv2 = source_mesh.uvs[mh_fuv[:, 2]]
 
-    k = min(k_vert, len(mh_faces))
-    n_sl_v = target_mesh.positions.shape[0]
-    vert_knn = np.empty((n_sl_v, k), dtype=np.int32)
-    for vs in range(0, n_sl_v, 256):
-        ve = min(n_sl_v, vs + 256)
-        d2 = np.sum((target_mesh.positions[vs:ve, None, :] - mh_cent[None, :, :]) ** 2, axis=2)
-        vert_knn[vs:ve] = np.argpartition(d2, k, axis=1)[:, :k]
+    from scipy.spatial import cKDTree
 
-    best_u = np.zeros((target_size, target_size), dtype=np.float32)
-    best_v = np.zeros((target_size, target_size), dtype=np.float32)
-    mapped_mask = np.zeros((target_size, target_size), dtype=bool)
-    max_d2 = max_distance_m * max_distance_m
+    k = min(8, len(mh_faces))
+    tree = cKDTree(mh_cent)
 
     sl_f = target_mesh.face_vertex_indices
     sl_fuv = target_mesh.face_uv_indices
@@ -490,6 +468,7 @@ def bake_texture_3d(
         if keep_ids:
             target_face_indices = np.where(np.isin(t_f2i, keep_ids))[0].astype(np.int32)
 
+    pix_y_list, pix_x_list, pos_list, nrm_list = [], [], [], []
     for ti in target_face_indices:
         t_uv = target_mesh.uvs[sl_fuv[ti]]
         px = t_uv[:, 0] * (target_size - 1)
@@ -513,8 +492,8 @@ def bake_texture_3d(
         if not np.any(inside):
             continue
         iy, ix = np.where(inside)
-        py_idx = iy + y0
-        px_idx = ix + x0
+        pix_y_list.append(iy + y0)
+        pix_x_list.append(ix + x0)
 
         v_idx = sl_f[ti]
         wa, wb, wc = w0[inside][:, None], w1[inside][:, None], w2[inside][:, None]
@@ -525,40 +504,54 @@ def bake_texture_3d(
         )
         nrm = wa * sl_vn[v_idx[0]] + wb * sl_vn[v_idx[1]] + wc * sl_vn[v_idx[2]]
         nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-8)
+        pos_list.append(pts)
+        nrm_list.append(nrm)
 
-        cand = np.unique(vert_knn[v_idx].ravel())
-        nc = len(cand)
-        npix = len(pts)
-        pts_rep = np.repeat(pts, nc, axis=0)
-        dots = np.sum(np.repeat(nrm, nc, axis=0) * np.tile(mh_fn[cand], (npix, 1)), axis=1)
-        bary, d2 = _closest_points_batch(
-            pts_rep,
-            np.tile(mh_v0[cand], (npix, 1)),
-            np.tile(mh_v1[cand], (npix, 1)),
-            np.tile(mh_v2[cand], (npix, 1)),
-        )
-        valid_mask = (dots >= min_normal_cos) & (d2 <= max_d2)
-        if enforce_lr_side:
-            py_s = pts_rep[:, 1]
-            cy_s = np.tile(mh_cent[cand, 1], npix)
-            valid_mask &= (np.abs(py_s) <= 0.015) | (py_s * cy_s >= -0.005)
-        d2 = np.where(valid_mask, d2, 1e9)
-        d2_mat = d2.reshape(npix, nc)
-        best_k = np.argmin(d2_mat, axis=1)
-        ok = d2_mat[np.arange(npix), best_k] < 1e8
-        if not np.any(ok):
-            continue
-        win_b = bary.reshape(npix, nc, 3)[np.arange(npix)[ok], best_k[ok]]
-        win_t = cand[best_k[ok]]
-        uv_samp = (
-            win_b[:, 0:1] * mh_uv0[win_t]
-            + win_b[:, 1:2] * mh_uv1[win_t]
-            + win_b[:, 2:3] * mh_uv2[win_t]
-        )
-        oy, ox = py_idx[ok], px_idx[ok]
-        best_u[oy, ox] = uv_samp[:, 0]
-        best_v[oy, ox] = uv_samp[:, 1]
-        mapped_mask[oy, ox] = True
+    best_u = np.zeros((target_size, target_size), dtype=np.float32)
+    best_v = np.zeros((target_size, target_size), dtype=np.float32)
+    mapped_mask = np.zeros((target_size, target_size), dtype=bool)
+    max_d2 = max_distance_m * max_distance_m
+
+    if pos_list:
+        all_py = np.concatenate(pix_y_list)
+        all_px = np.concatenate(pix_x_list)
+        all_pos = np.concatenate(pos_list, axis=0)
+        all_nrm = np.concatenate(nrm_list, axis=0)
+
+        n_tot = all_pos.shape[0]
+        chunk = 16384
+        for s in range(0, n_tot, chunk):
+            e = min(n_tot, s + chunk)
+            c = e - s
+            _, cand = tree.query(all_pos[s:e], k=k)
+            if k == 1:
+                cand = cand[:, None]
+            cand = np.asarray(cand, dtype=np.int32)
+            flat = cand.reshape(-1)
+            pts_rep = np.repeat(all_pos[s:e], k, axis=0)
+            dots = np.sum(np.repeat(all_nrm[s:e], k, axis=0) * mh_fn[flat], axis=1)
+            bary, d2 = _closest_points_batch(pts_rep, mh_v0[flat], mh_v1[flat], mh_v2[flat])
+            valid_mask = (dots >= min_normal_cos) & (d2 <= max_d2)
+            if enforce_lr_side:
+                py_s = pts_rep[:, 1]
+                cy_s = mh_cent[flat, 1]
+                valid_mask &= (np.abs(py_s) <= 0.015) | (py_s * cy_s >= -0.005)
+            d2_mat = np.where(valid_mask, d2, 1e9).reshape(c, k)
+            best_k = np.argmin(d2_mat, axis=1)
+            ok = d2_mat[np.arange(c), best_k] < 1e8
+            if not np.any(ok):
+                continue
+            win_b = bary.reshape(c, k, 3)[np.arange(c)[ok], best_k[ok]]
+            win_t = cand[np.arange(c)[ok], best_k[ok]]
+            uv_samp = (
+                win_b[:, 0:1] * mh_uv0[win_t]
+                + win_b[:, 1:2] * mh_uv1[win_t]
+                + win_b[:, 2:3] * mh_uv2[win_t]
+            )
+            oy, ox = all_py[s:e][ok], all_px[s:e][ok]
+            best_u[oy, ox] = uv_samp[:, 0]
+            best_v[oy, ox] = uv_samp[:, 1]
+            mapped_mask[oy, ox] = True
 
     canvas = np.zeros((target_size, target_size, 4), dtype=np.uint8)
     if np.any(mapped_mask):

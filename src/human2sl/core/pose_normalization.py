@@ -108,7 +108,9 @@ def _laplacian_shrinkwrap(
     enforce_lr_side: bool = True,
     exclude_small_sl_islands: bool = False,
 ) -> NDArray[np.float32]:
-    """Laplacian-regularized non-rigid surface shrinkwrap from mh_pos onto sl_mesh."""
+    """Laplacian-regularized multi-scale non-rigid surface shrinkwrap using cKDTree."""
+    from scipy.spatial import cKDTree
+
     from human2sl.core.head_uv_diagnostics import compute_uv_islands
     from human2sl.core.texture_remap import _closest_points_batch, _outward_normals
 
@@ -126,6 +128,7 @@ def _laplacian_shrinkwrap(
     sc = sl_mesh.positions[sl_f[:, 2]]
     s_cent = (sa + sb + sc) / 3.0
     sn, _ = _outward_normals(sl_mesh.positions, sl_f)
+    tree = cKDTree(s_cent)
 
     # Precompute undirected edges for fast umbrella Laplacian
     e01 = mh_faces[:, [0, 1]]
@@ -142,45 +145,44 @@ def _laplacian_shrinkwrap(
     max_d2 = max_dist * max_dist
     n_v = pos.shape[0]
 
-    for _ in range(iterations):
-        _, vn = _outward_normals(pos, mh_faces)
-        target = pos.copy()
-        ok_all = np.zeros(n_v, dtype=bool)
-        for s in range(0, n_v, 512):
-            e = min(n_v, s + 512)
-            c = e - s
-            d2c = np.sum((pos[s:e, None, :] - s_cent[None, :, :]) ** 2, axis=2)
-            cand = np.argpartition(d2c, k - 1, axis=1)[:, :k]
-            flat = cand.reshape(-1)
-            pts = np.repeat(pos[s:e], k, axis=0)
-            bary, d2 = _closest_points_batch(pts, sa[flat], sb[flat], sc[flat])
-            dots = np.sum(np.repeat(vn[s:e], k, axis=0) * sn[flat], axis=1)
-            valid = (dots >= min_cos) & (d2 <= max_d2)
-            if enforce_lr_side:
-                py = pts[:, 1]
-                sy = s_cent[flat, 1]
-                valid &= (np.abs(py) <= 0.015) | (py * sy >= -0.005)
-            d2m = np.where(valid, d2, np.inf).reshape(c, k)
-            bi = np.argmin(d2m, axis=1)
-            bd = d2m[np.arange(c), bi]
-            ok = np.isfinite(bd)
-            if np.any(ok):
-                win_b = bary.reshape(c, k, 3)[np.arange(c)[ok], bi[ok]]
-                win_t = cand[np.arange(c)[ok], bi[ok]]
-                q = (
-                    win_b[:, 0:1] * sa[win_t]
-                    + win_b[:, 1:2] * sb[win_t]
-                    + win_b[:, 2:3] * sc[win_t]
-                )
-                target[s:e][ok] = q
-                ok_all[s:e] = ok
+    for it in range(iterations):
+        # Multi-scale decay (stiff-to-flexible schedule inspired by Amberg NRICP)
+        scale_f = 1.0 - 0.5 * (it / max(iterations - 1, 1))
+        cur_pull = pull_weight * (0.75 + 0.5 * scale_f)
+        cur_smooth = smooth_weight * scale_f
 
-        pos[ok_all] = (1.0 - pull_weight) * pos[ok_all] + pull_weight * target[ok_all]
-        # Umbrella Laplacian smoothing pass
+        _, vn = _outward_normals(pos, mh_faces)
+        _, cand = tree.query(pos, k=k)
+        if k == 1:
+            cand = cand[:, None]
+        cand = np.asarray(cand, dtype=np.int32)
+        flat = cand.reshape(-1)
+        pts = np.repeat(pos, k, axis=0)
+        bary, d2 = _closest_points_batch(pts, sa[flat], sb[flat], sc[flat])
+        dots = np.sum(np.repeat(vn, k, axis=0) * sn[flat], axis=1)
+        valid = (dots >= min_cos) & (d2 <= max_d2)
+        if enforce_lr_side:
+            py = pts[:, 1]
+            sy = s_cent[flat, 1]
+            valid &= (np.abs(py) <= 0.015) | (py * sy >= -0.005)
+        d2m = np.where(valid, d2, np.inf).reshape(n_v, k)
+        bi = np.argmin(d2m, axis=1)
+        bd = d2m[np.arange(n_v), bi]
+        ok = np.isfinite(bd)
+        if np.any(ok):
+            win_b = bary.reshape(n_v, k, 3)[np.arange(n_v)[ok], bi[ok]]
+            win_t = cand[np.arange(n_v)[ok], bi[ok]]
+            q = (
+                win_b[:, 0:1] * sa[win_t]
+                + win_b[:, 1:2] * sb[win_t]
+                + win_b[:, 2:3] * sc[win_t]
+            )
+            pos[ok] = (1.0 - cur_pull) * pos[ok] + cur_pull * q
+
         nbr_sum = np.zeros_like(pos)
         np.add.at(nbr_sum, u_idx, pos[v_idx])
         nbr_avg = nbr_sum / deg[:, None]
-        pos = (1.0 - smooth_weight) * pos + smooth_weight * nbr_avg
+        pos = (1.0 - cur_smooth) * pos + cur_smooth * nbr_avg
 
     return pos.astype(np.float32)
 

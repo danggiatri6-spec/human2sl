@@ -56,21 +56,28 @@ def _project_points_to_tris(
     max_distance_m: float = 0.10,
     enforce_lr_side: bool = True,
 ) -> Tuple[NDArray[np.int32], NDArray[np.float32], NDArray[np.float32], NDArray[np.bool_]]:
-    """Project (N, 3) points with normals onto triangles, returning (tri_idx, bary, dist2, ok)."""
+    """Project (N, 3) points with normals onto triangles via cKDTree, returning (tri_idx, bary, dist2, ok)."""
+    from scipy.spatial import cKDTree
+
     n_pts = pts.shape[0]
     k = min(k_candidates, sa.shape[0])
+    tree = cKDTree(s_cent)
+    _, all_cand = tree.query(pts, k=k)
+    if k == 1:
+        all_cand = all_cand[:, None]
+    all_cand = np.asarray(all_cand, dtype=np.int32)
+
     best_tri = np.zeros(n_pts, dtype=np.int32)
     best_bary = np.full((n_pts, 3), 1.0 / 3.0, dtype=np.float32)
     best_d2 = np.full(n_pts, np.inf, dtype=np.float32)
     best_ok = np.zeros(n_pts, dtype=bool)
     max_d2 = max_distance_m * max_distance_m
 
-    chunk = 512
+    chunk = 4096
     for s in range(0, n_pts, chunk):
         e = min(n_pts, s + chunk)
         c = e - s
-        d2c = np.sum((pts[s:e, None, :] - s_cent[None, :, :]) ** 2, axis=2)
-        cand = np.argpartition(d2c, k - 1, axis=1)[:, :k]
+        cand = all_cand[s:e]
         flat = cand.reshape(-1)
         p_rep = np.repeat(pts[s:e], k, axis=0)
         bary, d2 = _closest_points_batch(p_rep, sa[flat], sb[flat], sc[flat])
@@ -80,7 +87,6 @@ def _project_points_to_tris(
         bm = bary.reshape(c, k, 3)
         dm = dots.reshape(c, k)
 
-        # Fallback: nearest regardless of normal (still L/R isolated when far from midline)
         lr_ok = np.ones(c * k, dtype=bool)
         if enforce_lr_side:
             py = p_rep[:, 1]
