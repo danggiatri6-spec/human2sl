@@ -145,7 +145,6 @@ def compact_weight_palette(
     if max_joints < 1:
         raise ValidationError("max_joints must be positive.")
 
-    used_mask = np.any(weights.vertex_bone_weights > 0.0, axis=0)
     used_indices = sorted({
         int(index)
         for index in weights.vertex_bone_indices[weights.vertex_bone_weights > 0.0]
