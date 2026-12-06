@@ -47,11 +47,11 @@ def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(t
     )
     path = export_sl_collada(package)
     audit = audit_collada_skin_for_viewer(path)
-    assert audit[\"skinned\"] is True
-    assert audit[\"controllers\"][0][\"joint_count\"] == 2
-    assert audit[\"controllers\"][0][\"max_positive_influences\"] == 2
-    assert audit[\"controllers\"][0][\"max_bind_identity_error\"] < 2e-4
-    assert audit[\"viewer_import_verified\"] is False
+    assert audit["skinned"] is True
+    assert audit["controllers"][0]["joint_count"] == 2
+    assert audit["controllers"][0]["max_positive_influences"] == 2
+    assert audit["controllers"][0]["max_bind_identity_error"] < 2e-4
+    assert audit["viewer_import_verified"] is False
     root = ET.parse(path).getroot()
     ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 
