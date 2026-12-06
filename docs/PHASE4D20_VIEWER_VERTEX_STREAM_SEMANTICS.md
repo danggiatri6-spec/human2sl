@@ -30,10 +30,22 @@ Relevant upstream implementation:
   COLLADA layouts that this Viewer parser would misread.
 - The audit resolves the geometry POSITION source and compares float32
   positions, matching the precision used by the Viewer mesh representation.
-- If coincident vertices have different normalized joint/weight signatures,
-  validation fails before export acceptance because the Viewer position-keyed
-  weight map would overwrite one vertex's weights.
+- Within each controller/model, if coincident vertices have different
+  normalized joint/weight signatures, validation fails because the Viewer
+  position-keyed weight map would overwrite one vertex's weights.
 - Coincident vertices with identical skinning signatures remain valid.
+- The pinned real-region artifact exposed conflicts in Head and Upper. A
+  connected-component audit showed all conflicting duplicate-position groups
+  belonged to different face-connected components: Head 14 groups, Upper 30,
+  Lower 0. No conflicting duplicate-position group remained within a single
+  connected component.
+- The exporter now splits disconnected face components into independent
+  COLLADA geometry/controller pairs inside one DAE file. Each component has
+  its own per-mesh joint palette and Viewer position-keyed weight map; the
+  full Bento scene skeleton is emitted once and shared by all controllers.
+- Component splitting preserves source vertex coordinates, UV indices,
+  normals, group/material metadata, and original transferred weights. It does
+  not average weights or perturb positions.
 
 ## Real Viewer evidence capture procedure
 
@@ -78,7 +90,8 @@ deformation require their own separate evidence.
 
 ## Validation
 
-CI runs the synthetic regression tests and pinned real Head, Upper, and
-Lower export integration. The real-region exports must pass the stricter
-audit without changing their mesh or weight data. CI success is not a
-substitute for the manual Viewer evidence above.
+CI runs synthetic regression tests and pinned real Head, Upper, and Lower
+export integration. Acceptance now checks each geometry/controller separately,
+including its 11–110 skin-joint palette, packed vertex-weight stream, and
+position/weight uniqueness, plus one shared 133-joint scene skeleton. CI
+success is not a substitute for the manual Viewer evidence above.
