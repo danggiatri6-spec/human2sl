@@ -92,7 +92,8 @@ def test_real_makehuman_skeleton_conversion_and_bento_mapping() -> None:
     assert res.mapped_count == 65
     assert res.unmapped_count == 68
     assert res.entries["mPelvis"].mapping_method == "alias_match"
-    assert res.entries["mHandThumb1Left"].mapping_method == "direct_name"
+    assert res.entries["mHead"].source_reuse is True
+    assert res.entries["mHandThumb1Left"].mapping_method == "alias_match"
     assert res.entries["mFootLeft"].mapping_method == "multi_source"
     # Creature bones honestly marked unmappable
     for creature_bone in ("mTail1", "mWing1Left", "mHindLimb1Left"):

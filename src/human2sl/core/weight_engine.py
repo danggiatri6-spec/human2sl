@@ -78,11 +78,26 @@ def validate_weights_for_sl(weights: WeightData) -> None:
     if weights.vertex_bone_indices.shape != weights.vertex_bone_weights.shape:
         raise ValidationError("vertex_bone_indices and vertex_bone_weights shapes must match.")
 
+    if not weights.bone_names:
+        raise ValidationError("Weight data has no bone names.")
+    if len(set(weights.bone_names)) != len(weights.bone_names):
+        raise ValidationError("Weight data contains duplicate bone names.")
+
     k = weights.vertex_bone_indices.shape[1]
+    if k < 1:
+        raise ValidationError("Each vertex must have at least one bone influence.")
     if k > SL_MAX_BONE_INFLUENCES:
         raise ValidationError(
             f"Vertex influence count {k} exceeds Second Life limit {SL_MAX_BONE_INFLUENCES}."
         )
+    if not np.issubdtype(weights.vertex_bone_indices.dtype, np.integer):
+        raise ValidationError("Bone influence indices must use an integer dtype.")
+    if np.any(weights.vertex_bone_indices < 0) or np.any(weights.vertex_bone_indices >= len(weights.bone_names)):
+        raise ValidationError("Bone influence index is outside the bone_names array.")
+    if not np.all(np.isfinite(weights.vertex_bone_weights)):
+        raise ValidationError("Bone weights contain NaN or infinite values.")
+    if np.any(weights.vertex_bone_weights < 0.0):
+        raise ValidationError("Bone weights cannot be negative.")
 
     sums = weights.vertex_bone_weights.sum(axis=1)
     if not np.allclose(sums, 1.0, atol=1e-3):

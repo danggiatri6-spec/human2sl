@@ -44,46 +44,47 @@ class SkeletonMappingResult:
     mean_position_error_m: float = 0.0
     max_position_error_m: float = 0.0
     mean_confidence: float = 0.0
+    arm_alignment_degrees: Dict[str, float] = field(default_factory=dict)
 
 
 # Verified MakeHuman default.mhskel -> SL Bento bone table: (mh_bones_tuple, method, confidence)
 _MH_TO_SL_TABLE: Dict[str, Tuple[Tuple[str, ...], str, float]] = {
     # Torso & Spine
-    "mPelvis": (("root",), "direct_name", 0.95),
+    "mPelvis": (("root",), "alias_match", 0.95),
     "mSpine1": (("spine05",), "anatomical_position", 0.85),
     "mSpine2": (("spine04",), "anatomical_position", 0.85),
     "mTorso": (("spine03",), "anatomical_position", 0.90),
     "mSpine3": (("spine02",), "anatomical_position", 0.85),
     "mSpine4": (("spine01",), "anatomical_position", 0.85),
     "mChest": (("spine01",), "anatomical_position", 0.90),
-    "mNeck": (("neck01",), "direct_name", 0.92),
-    "mHead": (("head",), "direct_name", 0.95),
+    "mNeck": (("neck01",), "alias_match", 0.92),
+    "mHead": (("head",), "alias_match", 0.95),
     "mSkull": (("head",), "anatomical_position", 0.75),
-    "mEyeLeft": (("eye.L",), "direct_name", 0.95),
-    "mEyeRight": (("eye.R",), "direct_name", 0.95),
+    "mEyeLeft": (("eye.L",), "alias_match", 0.95),
+    "mEyeRight": (("eye.R",), "alias_match", 0.95),
     # Arms
-    "mCollarLeft": (("clavicle.L",), "direct_name", 0.92),
-    "mCollarRight": (("clavicle.R",), "direct_name", 0.92),
-    "mShoulderLeft": (("upperarm01.L",), "direct_name", 0.95),
-    "mShoulderRight": (("upperarm01.R",), "direct_name", 0.95),
-    "mElbowLeft": (("lowerarm01.L",), "direct_name", 0.95),
-    "mElbowRight": (("lowerarm01.R",), "direct_name", 0.95),
-    "mWristLeft": (("wrist.L",), "direct_name", 0.95),
-    "mWristRight": (("wrist.R",), "direct_name", 0.95),
+    "mCollarLeft": (("clavicle.L",), "alias_match", 0.92),
+    "mCollarRight": (("clavicle.R",), "alias_match", 0.92),
+    "mShoulderLeft": (("upperarm01.L",), "alias_match", 0.95),
+    "mShoulderRight": (("upperarm01.R",), "alias_match", 0.95),
+    "mElbowLeft": (("lowerarm01.L",), "alias_match", 0.95),
+    "mElbowRight": (("lowerarm01.R",), "alias_match", 0.95),
+    "mWristLeft": (("wrist.L",), "alias_match", 0.95),
+    "mWristRight": (("wrist.R",), "alias_match", 0.95),
     # Legs & Feet
-    "mHipLeft": (("thigh01.L",), "direct_name", 0.95),
-    "mHipRight": (("thigh01.R",), "direct_name", 0.95),
-    "mKneeLeft": (("shin01.L",), "direct_name", 0.95),
-    "mKneeRight": (("shin01.R",), "direct_name", 0.95),
-    "mAnkleLeft": (("foot.L",), "direct_name", 0.92),
-    "mAnkleRight": (("foot.R",), "direct_name", 0.92),
+    "mHipLeft": (("thigh01.L",), "alias_match", 0.95),
+    "mHipRight": (("thigh01.R",), "alias_match", 0.95),
+    "mKneeLeft": (("shin01.L",), "alias_match", 0.95),
+    "mKneeRight": (("shin01.R",), "alias_match", 0.95),
+    "mAnkleLeft": (("foot.L",), "alias_match", 0.92),
+    "mAnkleRight": (("foot.R",), "alias_match", 0.92),
     "mFootLeft": (("foot.L", "toe1-1.L"), "multi_source", 0.85),
     "mFootRight": (("foot.R", "toe1-1.R"), "multi_source", 0.85),
     "mToeLeft": (("toe1-1.L",), "anatomical_position", 0.85),
     "mToeRight": (("toe1-1.R",), "anatomical_position", 0.85),
     # Face / Jaw / Tongue
     "mFaceRoot": (("head",), "anatomical_position", 0.75),
-    "mFaceJaw": (("jaw",), "direct_name", 0.90),
+    "mFaceJaw": (("jaw",), "alias_match", 0.90),
     "mFaceChin": (("jaw",), "anatomical_position", 0.70),
     "mFaceTongueBase": (("tongue00",), "anatomical_position", 0.85),
     "mFaceTongueTip": (("tongue03",), "anatomical_position", 0.85),
@@ -106,7 +107,7 @@ for _sl_f, _mh_f in _FINGER_PAIRS:
         for _sl_s, _mh_s in (("Left", "L"), ("Right", "R")):
             _MH_TO_SL_TABLE[f"mHand{_sl_f}{_j}{_sl_s}"] = (
                 (f"{_mh_f}-{_j}.{_mh_s}",),
-                "direct_name",
+                "alias_match",
                 0.92,
             )
 
@@ -216,6 +217,24 @@ def align_makehuman_arms_to_sl_t_pose(
 
     source.recompute_global_transforms()
     return source, applied
+
+
+def prepare_makehuman_to_sl_rig(
+    makehuman_skeleton: BentoSkeleton,
+    sl_skeleton: BentoSkeleton,
+) -> SkeletonMappingResult:
+    """Align MakeHuman arm/hand chains to SL T-pose, then build the Bento mapping.
+
+    The SL skeleton is annotated with mapping provenance and returned in the
+    result. The MakeHuman input remains untouched. The returned aligned source
+    rig is the one used for positional/rotational mapping diagnostics.
+    """
+    aligned_source, arm_angles = align_makehuman_arms_to_sl_t_pose(
+        makehuman_skeleton, sl_skeleton
+    )
+    result = map_makehuman_to_sl_skeleton(aligned_source, sl_skeleton)
+    result.arm_alignment_degrees = dict(arm_angles)
+    return result
 
 
 def _rotation_error_degrees(source_global: np.ndarray, target_global: np.ndarray) -> float:

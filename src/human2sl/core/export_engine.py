@@ -67,6 +67,20 @@ def validate_sl_export_package(package: SLExportPackage) -> ExportValidationResu
     if package.weights is not None:
         try:
             validate_weights_for_sl(package.weights)
+            if package.weights.vertex_bone_indices.shape[0] != package.mesh.vertex_count:
+                errors.append(
+                    "Weight vertex count does not match mesh vertex count "
+                    f"({package.weights.vertex_bone_indices.shape[0]} != {package.mesh.vertex_count})."
+                )
+            if isinstance(package.skeleton, BentoSkeleton):
+                missing_bones = sorted(set(package.weights.bone_names) - set(package.skeleton.bones))
+                if missing_bones:
+                    errors.append(
+                        "Weights reference bones absent from the exported skeleton: "
+                        + ", ".join(missing_bones[:12])
+                    )
+            elif package.skeleton is None:
+                errors.append("Weights were provided without a skeleton.")
         except Exception as exc:
             errors.append(f"Weight validation failed: {exc}")
 
@@ -79,6 +93,13 @@ def _fmt_floats(arr: np.ndarray) -> str:
 
 def _fmt_ints(arr: np.ndarray) -> str:
     return " ".join(str(int(x)) for x in arr.ravel())
+
+def _fmt_collada_matrix(matrix: np.ndarray) -> str:
+    """Serialize a 4x4 matrix in COLLADA's column-major value order."""
+    mat = np.asarray(matrix, dtype=np.float64)
+    if mat.shape != (4, 4):
+        raise ExportError(f"Expected 4x4 COLLADA matrix, got {mat.shape}.")
+    return _fmt_floats(mat.T)
 
 
 def export_sl_collada(package: SLExportPackage) -> Path:
@@ -190,7 +211,7 @@ def export_sl_collada(package: SLExportPackage) -> Path:
         lib_ctrl = ET.SubElement(root, "library_controllers")
         ctrl = ET.SubElement(lib_ctrl, "controller", id=ctrl_id, name=ctrl_id)
         skin = ET.SubElement(ctrl, "skin", source=f"#{geom_id}")
-        ET.SubElement(skin, "bind_shape_matrix").text = _fmt_floats(np.eye(4, dtype=np.float32))
+        ET.SubElement(skin, "bind_shape_matrix").text = _fmt_collada_matrix(np.eye(4, dtype=np.float32))
 
         j_src = ET.SubElement(skin, "source", id=f"{ctrl_id}_joints")
         ET.SubElement(j_src, "Name_array", id=f"{ctrl_id}_joints_arr", count=str(len(weights.bone_names))).text = " ".join(weights.bone_names)
@@ -201,10 +222,13 @@ def export_sl_collada(package: SLExportPackage) -> Path:
         inv_mats = []
         for bname in weights.bone_names:
             gmat = skel.bones[bname].global_transform if bname in skel.bones else np.eye(4, dtype=np.float32)
-            inv_mats.append(np.linalg.inv(gmat))
+            try:
+                inv_mats.append(np.linalg.inv(gmat.astype(np.float64)).astype(np.float32))
+            except np.linalg.LinAlgError as exc:
+                raise ExportError(f"Bone '{bname}' has a singular bind matrix.") from exc
         ibm_arr = np.stack(inv_mats, axis=0)
         ibm_src = ET.SubElement(skin, "source", id=f"{ctrl_id}_ibm")
-        ET.SubElement(ibm_src, "float_array", id=f"{ctrl_id}_ibm_arr", count=str(len(weights.bone_names) * 16)).text = _fmt_floats(ibm_arr)
+        ET.SubElement(ibm_src, "float_array", id=f"{ctrl_id}_ibm_arr", count=str(len(weights.bone_names) * 16)).text = _fmt_floats(np.transpose(ibm_arr, (0, 2, 1)))
         ibm_tc = ET.SubElement(ibm_src, "technique_common")
         ibm_acc = ET.SubElement(ibm_tc, "accessor", source=f"#{ctrl_id}_ibm_arr", count=str(len(weights.bone_names)), stride="16")
         ET.SubElement(ibm_acc, "param", name="TRANSFORM", type="float4x4")
@@ -239,7 +263,7 @@ def export_sl_collada(package: SLExportPackage) -> Path:
         for bone in skel.traverse_preorder():
             parent_el = vs if bone.parent is None else node_map.get(bone.parent, vs)
             j_node = ET.SubElement(parent_el, "node", id=bone.name, name=bone.name, sid=bone.name, type="JOINT")
-            ET.SubElement(j_node, "matrix", sid="transform").text = _fmt_floats(bone.local_transform)
+            ET.SubElement(j_node, "matrix", sid="transform").text = _fmt_collada_matrix(bone.local_transform)
             node_map[bone.name] = j_node
 
         mesh_node = ET.SubElement(vs, "node", id=package.asset_name, name=package.asset_name, type="NODE")
@@ -281,4 +305,37 @@ def validate_collada_dae(dae_path: str | Path) -> None:
 
 def export_sl_collada_stub(package: SLExportPackage) -> Path:
     """Backward-compatible alias delegating to autonomous export_sl_collada."""
+    return export_sl_collada(package)
+
+
+def export_mapped_sl_collada(
+    mesh: MeshData,
+    mapping,
+    output_dir: str | Path,
+    asset_name: str = "avatar_part",
+    diffuse_texture: Optional[TextureData] = None,
+    max_influences: int = 4,
+) -> Path:
+    """Prepare mapped target-bone weights and export a target-pose SL mesh.
+
+    `mesh` must already be in SL coordinates and the SL T-pose. Source-mesh
+    deformation is deliberately not inferred here; callers must complete the
+    Phase 3 surface/pose normalization before passing geometry to this API.
+    """
+    from human2sl.core.weight_engine import compute_mapped_bento_weights
+
+    weights = compute_mapped_bento_weights(
+        mesh, mapping, max_influences=max_influences
+    )
+    package = SLExportPackage(
+        mesh=mesh,
+        diffuse_texture=diffuse_texture,
+        skeleton=mapping.sl_skeleton,
+        weights=weights,
+        output_dir=Path(output_dir),
+        asset_name=asset_name,
+    )
+    validation = validate_sl_export_package(package)
+    if not validation.is_valid:
+        raise ExportError("; ".join(validation.errors))
     return export_sl_collada(package)
