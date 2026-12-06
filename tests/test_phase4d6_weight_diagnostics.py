@@ -202,10 +202,15 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     # Exercise the exact same per-mesh joint compaction used by COLLADA export
     # against real Head/Upper/Lower transferred weights.
     from human2sl.core.weight_engine import compact_weight_palette
+    from human2sl.specs.sl_spec import SL_VIEWER_LEGACY_REQUIRED_JOINTS
 
-    compact_weights, joint_remap = compact_weight_palette(resolved.weights)
-    assert 1 <= len(compact_weights.bone_names) <= 110
-    assert len(joint_remap) == len(compact_weights.bone_names)
+    compact_weights, joint_remap = compact_weight_palette(
+        resolved.weights,
+        required_bone_names=SL_VIEWER_LEGACY_REQUIRED_JOINTS,
+    )
+    assert 11 <= len(compact_weights.bone_names) <= 110
+    assert len(joint_remap) <= len(compact_weights.bone_names)
+    assert all(name in compact_weights.bone_names for name in SL_VIEWER_LEGACY_REQUIRED_JOINTS)
     np.testing.assert_array_equal(
         compact_weights.vertex_bone_weights,
         resolved.weights.vertex_bone_weights,
@@ -247,6 +252,8 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     assert joint_array is not None
     assert int(joint_array.attrib["count"]) == len(compact_weights.bone_names)
     assert int(joint_array.attrib["count"]) <= 110
+    assert int(joint_array.attrib["count"]) >= 11
+    assert viewer_audit["controllers"][0]["legacy_rig_ready"] is True
     export_manifest = {
         "region": region,
         "dae_file": dae_path.name,
