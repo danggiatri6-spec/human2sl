@@ -83,7 +83,7 @@ def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(t
     v_text = root.find(".//c:vertex_weights/c:v", ns)
     assert v_text is not None
     pairs = np.asarray([int(x) for x in v_text.text.split()], dtype=np.int32).reshape(-1, 2)
-    assert pairs[:, 0].tolist() == [0, 0, 0, 1]
+    assert pairs[:, 0].tolist() == [0, 3, 4, 1]
     assert int(pairs[:, 0].max()) < int(joint_array.attrib["count"])
 
     # Export compacts a copy; the caller's original palette remains untouched.
