@@ -176,10 +176,10 @@ def test_viewer_audit_requires_transform_sid_on_joint_nodes(tmp_path):
     ))
     tree = ET.parse(path)
     ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
-    node = tree.find(".//c:node[@id='mHead']/c:matrix", ns)
+    node = tree.find(".//c:node[@id='unused_joint']/c:matrix", ns)
     assert node is not None
     node.attrib["sid"] = "matrix"
     tree.write(path, encoding="utf-8", xml_declaration=True)
 
-    with pytest.raises(ValidationError, match="sid='transform'"):
+    with pytest.raises(ValidationError, match="scene joint 'unused_joint'"):
         audit_collada_skin_for_viewer(path)
