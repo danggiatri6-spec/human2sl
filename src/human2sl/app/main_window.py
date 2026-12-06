@@ -37,6 +37,7 @@ from human2sl.core.uv_analysis import (
     render_head_body_uv_map,
 )
 from human2sl.core.uv_engine import analyze_uv_stats, extract_uv_map, render_uv_layout_image
+from human2sl.core.uv_relayout import relayout_uvs_to_sl
 from human2sl.core.weight_engine import compute_bento_weights
 from human2sl.io.llm_loader import load_llm
 from human2sl.io.makehuman_importer import import_makehuman_obj
@@ -384,6 +385,7 @@ class MainWindow(QMainWindow):
 
         head_tex = self._texture
         body_tex = self._texture
+        region_tex: dict = {}
         if self._obj_path is not None and self._tex_path is not None and (sl_ref / "head" / "avatar_head.llm").is_file():
             skin_set = run_full_avatar_skin_pipeline(
                 self._obj_path, self._tex_path, sl_ref_dir=sl_ref, target_paths=self._target_paths
@@ -392,11 +394,40 @@ class MainWindow(QMainWindow):
             exported.append(manifest)
             head_tex = skin_set.regions["head"].texture_1024_final
             body_tex = skin_set.regions["upper"].texture_1024_final
+            region_tex = {
+                name: skin_set.regions[name].texture_1024_final for name in ("head", "upper", "lower")
+            }
 
-        for part_name, part_mesh, part_tex in [
-            ("avatar_head", head_sl, head_tex),
-            ("avatar_body", body_sl, body_tex),
-        ]:
+        sl_layout_ready = (
+            self._z_up_aligned
+            and (sl_ref / "head" / "avatar_head.llm").is_file()
+            and (sl_ref / "upper" / "avatar_upper_body.llm").is_file()
+            and (sl_ref / "lower" / "avatar_lower_body.llm").is_file()
+        )
+        if sl_layout_ready:
+            # Re-lay out MakeHuman UVs to the SL head / upper / lower UV atlases so the
+            # exported meshes sample the SL-layout skin textures directly.
+            head_regions, _ = relayout_uvs_to_sl(head_sl, {"head": load_llm(sl_ref / "head" / "avatar_head.llm")})
+            body_regions, _ = relayout_uvs_to_sl(
+                body_sl,
+                {
+                    "upper": load_llm(sl_ref / "upper" / "avatar_upper_body.llm"),
+                    "lower": load_llm(sl_ref / "lower" / "avatar_lower_body.llm"),
+                },
+            )
+            all_regions = {**head_regions, **body_regions}
+            parts = [
+                (f"avatar_{name}", all_regions[name], region_tex.get(name, self._texture))
+                for name in ("head", "upper", "lower")
+                if name in all_regions
+            ]
+        else:
+            parts = [
+                ("avatar_head", head_sl, head_tex),
+                ("avatar_body", body_sl, body_tex),
+            ]
+
+        for part_name, part_mesh, part_tex in parts:
             weights = (
                 compute_bento_weights(part_mesh, self._sl_skeleton, mapped_only=False)
                 if self._sl_skeleton is not None
