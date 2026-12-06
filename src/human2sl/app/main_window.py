@@ -37,19 +37,28 @@ from human2sl.core.uv_analysis import (
 )
 from human2sl.core.uv_engine import analyze_uv_stats, extract_uv_map, render_uv_layout_image
 from human2sl.core.weight_engine import compute_bento_weights
+from human2sl.io.makehuman_importer import import_makehuman_obj
 from human2sl.logging_config import Human2SLError
 from human2sl.preview.gl_viewport import GLViewport
 
 logger = logging.getLogger(__name__)
 
 
-def resolve_sl_ref_dir() -> Path:
-    """Locate bundled SL reference assets in both dev and frozen PyInstaller builds."""
+def _resolve_asset_dir(subpath: str) -> Path:
+    """Locate bundled reference assets in both dev and frozen PyInstaller builds."""
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        candidate = Path(sys._MEIPASS) / "assets" / "reference" / "sl_avatar"
+        candidate = Path(sys._MEIPASS) / "assets" / "reference" / subpath
         if candidate.is_dir():
             return candidate
-    return Path(__file__).resolve().parents[3] / "assets" / "reference" / "sl_avatar"
+    return Path(__file__).resolve().parents[3] / "assets" / "reference" / subpath
+
+
+def resolve_sl_ref_dir() -> Path:
+    return _resolve_asset_dir("sl_avatar")
+
+
+def resolve_mh_ref_dir() -> Path:
+    return _resolve_asset_dir("makehuman")
 
 
 class MainWindow(QMainWindow):
@@ -61,6 +70,7 @@ class MainWindow(QMainWindow):
         self.resize(1240, 800)
 
         self._obj_path: Optional[Path] = None
+        self._target_paths: Optional[List[Path]] = None
         self._tex_path: Optional[Path] = None
         self._mesh: Optional[MeshData] = None
         self._uv_map: Optional[UVMapData] = None
@@ -75,7 +85,8 @@ class MainWindow(QMainWindow):
         self._build_uv_dock()
         self._build_actions_and_menus()
         self._load_default_sl_skeleton()
-        self.statusBar().showMessage("Ready (Offline Mode - Zero External 3D Dependencies)")
+        self.load_builtin_makehuman_body("Female")
+        self.statusBar().showMessage("Ready: Built-in MakeHuman body loaded. Import a MakeHuman skin to convert!")
 
     def _load_default_sl_skeleton(self) -> None:
         skel_xml = resolve_sl_ref_dir() / "avatar_skeleton.xml"
@@ -120,20 +131,24 @@ class MainWindow(QMainWindow):
         model_menu = self.menuBar().addMenu("&Model")
         view_menu = self.menuBar().addMenu("&View")
 
-        open_obj_act = QAction("Load OBJ...", self)
-        open_obj_act.triggered.connect(self._on_open_obj)
-        file_menu.addAction(open_obj_act)
-        toolbar.addAction(open_obj_act)
-
-        open_tex_act = QAction("Load Texture...", self)
+        open_tex_act = QAction("Import MakeHuman Skin...", self)
         open_tex_act.triggered.connect(self._on_open_texture)
         file_menu.addAction(open_tex_act)
         toolbar.addAction(open_tex_act)
 
-        export_act = QAction("Export SL Package...", self)
+        self.preset_combo = QComboBox(self)
+        self.preset_combo.addItems(["Female", "Male"])
+        self.preset_combo.currentTextChanged.connect(self.load_builtin_makehuman_body)
+        toolbar.addWidget(self.preset_combo)
+
+        export_act = QAction("Convert to SL Skin + Mesh Head...", self)
         export_act.triggered.connect(self._on_export_sl)
         file_menu.addAction(export_act)
         toolbar.addAction(export_act)
+
+        open_obj_act = QAction("Load Custom OBJ...", self)
+        open_obj_act.triggered.connect(self._on_open_obj)
+        file_menu.addAction(open_obj_act)
 
         toolbar.addSeparator()
 
@@ -198,11 +213,29 @@ class MainWindow(QMainWindow):
         ).copy()
         self.uv_preview_label.setPixmap(QPixmap.fromImage(qimg))
 
+    def load_builtin_makehuman_body(self, preset: str = "Female") -> None:
+        """Load the bundled MakeHuman base body + gender target without external files."""
+        mh_dir = resolve_mh_ref_dir()
+        base_obj = mh_dir / "base.obj"
+        if not base_obj.is_file():
+            return
+        target_name = "african-male-young.target" if preset.lower() == "male" else "african-female-young.target"
+        target_path = mh_dir / target_name
+        targets = [target_path] if target_path.is_file() else None
+        bundle = import_makehuman_obj(base_obj, target_paths=targets, body_group_only=True)
+        self._obj_path = base_obj
+        self._target_paths = targets
+        self._apply_loaded_mesh(bundle.mesh, f"Built-in MakeHuman ({preset})")
+
     def load_obj_file(self, path: str | Path) -> None:
         """Load an OBJ file into the core Mesh/UV engines and update 3D + UV previews."""
         self._obj_path = Path(path)
+        self._target_paths = None
         raw_mesh = load_obj(path)
         mesh = extract_group(raw_mesh, "body") if "body" in raw_mesh.group_names else raw_mesh
+        self._apply_loaded_mesh(mesh, Path(path).name)
+
+    def _apply_loaded_mesh(self, mesh: MeshData, label: str) -> None:
         self._mesh = mesh
         self._split = None
         self._uv_report = None
@@ -215,7 +248,7 @@ class MainWindow(QMainWindow):
             stats = analyze_uv_stats(self._uv_map)
             self._set_uv_pixmap(render_uv_layout_image(self._uv_map, size=320))
             self.info_label.setText(
-                f"Model: {mesh.name}\n"
+                f"Model: {label}\n"
                 f"Vertices: {mesh.vertex_count} | Faces: {mesh.face_count}\n"
                 f"UVs: {stats.uv_count} | U: [{stats.u_range[0]:.2f}, {stats.u_range[1]:.2f}] "
                 f"V: [{stats.v_range[0]:.2f}, {stats.v_range[1]:.2f}]"
@@ -224,10 +257,9 @@ class MainWindow(QMainWindow):
             self._uv_map = None
             self.uv_preview_label.setText("No UVs in mesh")
             self.info_label.setText(
-                f"Model: {mesh.name}\nVertices: {mesh.vertex_count} | Faces: {mesh.face_count}\nUVs: None"
+                f"Model: {label}\nVertices: {mesh.vertex_count} | Faces: {mesh.face_count}\nUVs: None"
             )
-
-        self.statusBar().showMessage(f"Loaded {Path(path).name}")
+        self.statusBar().showMessage(f"Loaded {label}")
 
     def run_head_body_split(self) -> None:
         """Split current mesh into Head/Body, run UV analysis, and update previews."""
@@ -285,7 +317,7 @@ class MainWindow(QMainWindow):
         body_tex = self._texture
         if self._obj_path is not None and self._tex_path is not None and (sl_ref / "head" / "avatar_head.llm").is_file():
             skin_set = run_full_avatar_skin_pipeline(
-                self._obj_path, self._tex_path, sl_ref_dir=sl_ref
+                self._obj_path, self._tex_path, sl_ref_dir=sl_ref, target_paths=self._target_paths
             )
             manifest = skin_set.save_project(out / "skins")
             exported.append(manifest)

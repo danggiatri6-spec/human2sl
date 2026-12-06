@@ -8,7 +8,10 @@ a = Analysis(
     ["../src/human2sl/app/main.py"],
     pathex=["../src"],
     binaries=[],
-    datas=[("../assets/reference/sl_avatar", "assets/reference/sl_avatar")],
+    datas=[
+        ("../assets/reference/sl_avatar", "assets/reference/sl_avatar"),
+        ("../assets/reference/makehuman", "assets/reference/makehuman"),
+    ],
     hiddenimports=hidden_imports,
     hookspath=[],
     hooksconfig={},
