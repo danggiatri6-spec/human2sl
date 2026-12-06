@@ -23,8 +23,9 @@ from PySide6.QtWidgets import (
 
 from human2sl.core.coordinate_engine import CoordinateSystem, apply_transform_to_mesh, normalize_avatar_orientation
 from human2sl.core.export_engine import SLExportPackage, export_sl_collada, validate_collada_dae
-from human2sl.core.mesh_engine import extract_group, load_obj
+from human2sl.core.mesh_engine import compute_vertex_normals, extract_group, load_obj
 from human2sl.core.models import MeshData, TextureData, UVMapData
+from human2sl.core.pose_normalization import normalize_full_body_to_sl, normalize_pose_to_sl
 from human2sl.core.skeleton_engine import BentoSkeleton, load_sl_bento_skeleton
 from human2sl.core.skin_pipeline import run_full_avatar_skin_pipeline
 from human2sl.core.split_engine import HeadBodySplitResult, split_head_and_body
@@ -37,6 +38,7 @@ from human2sl.core.uv_analysis import (
 )
 from human2sl.core.uv_engine import analyze_uv_stats, extract_uv_map, render_uv_layout_image
 from human2sl.core.weight_engine import compute_bento_weights
+from human2sl.io.llm_loader import load_llm
 from human2sl.io.makehuman_importer import import_makehuman_obj
 from human2sl.logging_config import Human2SLError
 from human2sl.preview.gl_viewport import GLViewport
@@ -78,6 +80,8 @@ class MainWindow(QMainWindow):
         self._uv_report: Optional[UVAnalysisReport] = None
         self._texture: Optional[TextureData] = None
         self._sl_skeleton: Optional[BentoSkeleton] = None
+        self._z_up_aligned: bool = False
+        self._prealigned_split: Optional[HeadBodySplitResult] = None
 
         self.viewport = GLViewport(self)
         self.setCentralWidget(self.viewport)
@@ -213,8 +217,55 @@ class MainWindow(QMainWindow):
         ).copy()
         self.uv_preview_label.setPixmap(QPixmap.fromImage(qimg))
 
+    def _align_makehuman_to_sl_tpose(self, raw_mesh: MeshData) -> tuple[MeshData, Optional[HeadBodySplitResult]]:
+        """Convert MakeHuman Y-up A-pose mesh to SL Z-up T-pose matching BentoSkeleton."""
+        _, tf = normalize_avatar_orientation(
+            raw_mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+        )
+        split_hb = split_head_and_body(raw_mesh)
+        mh_head = apply_transform_to_mesh(split_hb.head_mesh, tf)
+        mh_body = apply_transform_to_mesh(split_hb.body_mesh, tf)
+
+        sl_ref = resolve_sl_ref_dir()
+        head_llm = sl_ref / "head" / "avatar_head.llm"
+        upper_llm = sl_ref / "upper" / "avatar_upper_body.llm"
+        lower_llm = sl_ref / "lower" / "avatar_lower_body.llm"
+        if head_llm.is_file() and upper_llm.is_file() and lower_llm.is_file():
+            head_sl = normalize_pose_to_sl(mh_head, load_llm(head_llm), "head").normalized_mesh
+            body_sl = normalize_full_body_to_sl(mh_body, load_llm(upper_llm), load_llm(lower_llm))
+        else:
+            head_sl = mh_head
+            body_sl = mh_body
+
+        base_zup = apply_transform_to_mesh(raw_mesh, tf)
+        new_pos = base_zup.positions.copy()
+        if split_hb.head_mesh.source_vertex_indices is not None:
+            new_pos[split_hb.head_mesh.source_vertex_indices] = head_sl.positions
+        if split_hb.body_mesh.source_vertex_indices is not None:
+            new_pos[split_hb.body_mesh.source_vertex_indices] = body_sl.positions
+
+        aligned = MeshData(
+            name=f"{raw_mesh.name}_sl_tpose",
+            positions=new_pos,
+            uvs=base_zup.uvs.copy(),
+            normals=base_zup.normals.copy(),
+            face_vertex_indices=base_zup.face_vertex_indices.copy(),
+            face_uv_indices=base_zup.face_uv_indices.copy() if base_zup.face_uv_indices is not None else None,
+            face_normal_indices=base_zup.face_normal_indices.copy() if base_zup.face_normal_indices is not None else None,
+            group_names=list(base_zup.group_names),
+        )
+        aligned = compute_vertex_normals(aligned)
+        aligned_split = HeadBodySplitResult(
+            source_mesh=aligned,
+            head_mesh=head_sl,
+            body_mesh=body_sl,
+            neck_y=split_hb.neck_y,
+            neck_boundary=split_hb.neck_boundary,
+        )
+        return aligned, aligned_split
+
     def load_builtin_makehuman_body(self, preset: str = "Female") -> None:
-        """Load the bundled MakeHuman base body + gender target without external files."""
+        """Load the bundled MakeHuman base body + gender target aligned to SL Bento T-pose."""
         mh_dir = resolve_mh_ref_dir()
         base_obj = mh_dir / "base.obj"
         if not base_obj.is_file():
@@ -225,7 +276,8 @@ class MainWindow(QMainWindow):
         bundle = import_makehuman_obj(base_obj, target_paths=targets, body_group_only=True)
         self._obj_path = base_obj
         self._target_paths = targets
-        self._apply_loaded_mesh(bundle.mesh, f"Built-in MakeHuman ({preset})")
+        aligned, aligned_split = self._align_makehuman_to_sl_tpose(bundle.mesh)
+        self._apply_loaded_mesh(aligned, f"Built-in MakeHuman ({preset})", z_up_aligned=True, prealigned_split=aligned_split)
 
     def load_obj_file(self, path: str | Path) -> None:
         """Load an OBJ file into the core Mesh/UV engines and update 3D + UV previews."""
@@ -233,14 +285,23 @@ class MainWindow(QMainWindow):
         self._target_paths = None
         raw_mesh = load_obj(path)
         mesh = extract_group(raw_mesh, "body") if "body" in raw_mesh.group_names else raw_mesh
-        self._apply_loaded_mesh(mesh, Path(path).name)
+        self._apply_loaded_mesh(mesh, Path(path).name, z_up_aligned=False)
 
-    def _apply_loaded_mesh(self, mesh: MeshData, label: str) -> None:
+    def _apply_loaded_mesh(
+        self,
+        mesh: MeshData,
+        label: str,
+        z_up_aligned: bool = False,
+        prealigned_split: Optional[HeadBodySplitResult] = None,
+    ) -> None:
         self._mesh = mesh
         self._split = None
+        self._prealigned_split = prealigned_split
         self._uv_report = None
+        self._z_up_aligned = z_up_aligned
         self.analysis_label.setText("")
         self.mode_combo.setCurrentText("Original")
+        self.viewport.set_z_up_mode(z_up_aligned)
         self.viewport.set_mesh(mesh)
 
         if mesh.has_uvs:
@@ -266,7 +327,7 @@ class MainWindow(QMainWindow):
         if self._mesh is None:
             return
         try:
-            split = split_head_and_body(self._mesh)
+            split = self._prealigned_split if self._prealigned_split is not None else split_head_and_body(self._mesh)
             self._split = split
             self.viewport.set_split_result(split)
             self.mode_combo.setCurrentText("Combined")
@@ -305,13 +366,21 @@ class MainWindow(QMainWindow):
         sl_ref = resolve_sl_ref_dir()
 
         if self._split is None:
-            self._split = split_head_and_body(self._mesh)
+            self._split = (
+                self._prealigned_split
+                if self._prealigned_split is not None
+                else split_head_and_body(self._mesh)
+            )
 
-        _, tf = normalize_avatar_orientation(
-            self._mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
-        )
-        head_sl = apply_transform_to_mesh(self._split.head_mesh, tf)
-        body_sl = apply_transform_to_mesh(self._split.body_mesh, tf)
+        if self._z_up_aligned:
+            head_sl = self._split.head_mesh
+            body_sl = self._split.body_mesh
+        else:
+            _, tf = normalize_avatar_orientation(
+                self._mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+            )
+            head_sl = apply_transform_to_mesh(self._split.head_mesh, tf)
+            body_sl = apply_transform_to_mesh(self._split.body_mesh, tf)
 
         head_tex = self._texture
         body_tex = self._texture

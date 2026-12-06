@@ -34,6 +34,7 @@ class GLViewport(QOpenGLWidget):
 
         self._wireframe: bool = False
         self._show_grid: bool = True
+        self._z_up_mode: bool = False
 
         # Orbit camera state
         self._yaw: float = 25.0
@@ -72,12 +73,23 @@ class GLViewport(QOpenGLWidget):
         self._skeleton = skeleton
         self.update()
 
+    def set_z_up_mode(self, enabled: bool) -> None:
+        """Enable SL Z-up -> OpenGL Y-up display transform for mesh and skeleton."""
+        self._z_up_mode = bool(enabled)
+        if self._mesh is not None:
+            self._frame_mesh(self._mesh)
+        self.update()
+
     def set_show_skeleton(self, enabled: bool) -> None:
         self._show_skeleton = enabled
         self.update()
 
     def _frame_mesh(self, mesh: MeshData, zoom_factor: float = 1.6) -> None:
         bmin, bmax = mesh.bounding_box()
+        if self._z_up_mode:
+            bmin_gl = np.array([-bmax[1], bmin[2], bmin[0]], dtype=np.float32)
+            bmax_gl = np.array([-bmin[1], bmax[2], bmax[0]], dtype=np.float32)
+            bmin, bmax = bmin_gl, bmax_gl
         center = (bmin + bmax) * 0.5
         extent = float(np.linalg.norm(bmax - bmin))
         self._target = center.astype(np.float32)
@@ -163,6 +175,19 @@ class GLViewport(QOpenGLWidget):
             self._upload_texture()
             self._texture_dirty = False
 
+        if self._z_up_mode:
+            GL.glPushMatrix()
+            sl_to_gl = np.array(
+                [
+                    [0.0, 0.0, 1.0, 0.0],
+                    [-1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+                dtype=np.float32,
+            )
+            GL.glMultMatrixf(sl_to_gl)
+
         if self._split is not None and self._display_mode != "original":
             if self._display_mode in ("body", "combined"):
                 self._draw_mesh(self._split.body_mesh, color=(0.70, 0.80, 0.92))
@@ -174,7 +199,25 @@ class GLViewport(QOpenGLWidget):
             self._draw_mesh(self._mesh, color=(0.88, 0.85, 0.82))
 
         if self._show_skeleton and self._skeleton is not None:
-            self._draw_skeleton(self._skeleton)
+            if not self._z_up_mode:
+                GL.glPushMatrix()
+                sl_to_gl = np.array(
+                    [
+                        [0.0, 0.0, 1.0, 0.0],
+                        [-1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ],
+                    dtype=np.float32,
+                )
+                GL.glMultMatrixf(sl_to_gl)
+                self._draw_skeleton(self._skeleton)
+                GL.glPopMatrix()
+            else:
+                self._draw_skeleton(self._skeleton)
+
+        if self._z_up_mode:
+            GL.glPopMatrix()
 
     def _upload_texture(self) -> None:
         if self._gl_tex_id is not None:

@@ -197,3 +197,78 @@ def normalize_pose_to_sl(
         arm_rotation_deg=arm_deg,
         unreliable_joints=list(lm_mh.unreliable_landmarks),
     )
+
+
+def normalize_full_body_to_sl(
+    mh_body: MeshData,
+    sl_upper: MeshData,
+    sl_lower: MeshData,
+) -> MeshData:
+    """Align a combined MakeHuman body mesh (A-pose, SL_Z_UP) to SL T-pose & proportions."""
+    from human2sl.core.split_engine import split_body_upper_lower
+
+    mh_upper, mh_lower = split_body_upper_lower(mh_body, waist_ratio=0.62)
+    lm_mh_u = extract_geometric_landmarks(mh_upper, "upper", CoordinateSystem.SL_Z_UP)
+    lm_sl_u = extract_geometric_landmarks(sl_upper, "upper", CoordinateSystem.SL_Z_UP)
+
+    new_pos = mh_body.positions.copy()
+    mh_sh_l = lm_mh_u.points["left_shoulder"].position
+    mh_sh_r = lm_mh_u.points["right_shoulder"].position
+    sl_sh_l = lm_sl_u.points["left_shoulder"].position
+    sl_sh_r = lm_sl_u.points["right_shoulder"].position
+
+    ang_l = _signed_yz_angle(
+        lm_mh_u.points["left_wrist"].position - mh_sh_l,
+        lm_sl_u.points["left_wrist"].position - sl_sh_l,
+    )
+    ang_r = _signed_yz_angle(
+        lm_mh_u.points["right_wrist"].position - mh_sh_r,
+        lm_sl_u.points["right_wrist"].position - sl_sh_r,
+    )
+
+    # Rotate only upper-body arm vertices (above waist) around shoulder pivots
+    waist_z = float(lm_mh_u.points["waist_center"].position[2])
+    l_mask = (new_pos[:, 1] > mh_sh_l[1] * 0.85) & (new_pos[:, 2] >= waist_z)
+    if np.any(l_mask):
+        span_l = max(float(new_pos[l_mask, 1].max() - mh_sh_l[1] * 0.85), 1e-4)
+        w_l = np.clip((new_pos[l_mask, 1] - mh_sh_l[1] * 0.85) / (0.25 * span_l), 0.0, 1.0)
+        rot_l = _rotate_around_x(new_pos[l_mask], mh_sh_l, ang_l)
+        new_pos[l_mask] = (1.0 - w_l[:, None]) * new_pos[l_mask] + w_l[:, None] * rot_l
+
+    r_mask = (new_pos[:, 1] < mh_sh_r[1] * 0.85) & (new_pos[:, 2] >= waist_z)
+    if np.any(r_mask):
+        span_r = max(float(mh_sh_r[1] * 0.85 - new_pos[r_mask, 1].min()), 1e-4)
+        w_r = np.clip((mh_sh_r[1] * 0.85 - new_pos[r_mask, 1]) / (0.25 * span_r), 0.0, 1.0)
+        rot_r = _rotate_around_x(new_pos[r_mask], mh_sh_r, ang_r)
+        new_pos[r_mask] = (1.0 - w_r[:, None]) * new_pos[r_mask] + w_r[:, None] * rot_r
+
+    arm_lifted = MeshData(
+        name=mh_body.name,
+        positions=new_pos,
+        face_vertex_indices=mh_body.face_vertex_indices,
+    )
+    arm_u, arm_l = split_body_upper_lower(arm_lifted, waist_ratio=0.62)
+    lm_u2 = extract_geometric_landmarks(arm_u, "upper", CoordinateSystem.SL_Z_UP)
+    lm_l2 = extract_geometric_landmarks(arm_l, "lower", CoordinateSystem.SL_Z_UP)
+    lm_sl_l = extract_geometric_landmarks(sl_lower, "lower", CoordinateSystem.SL_Z_UP)
+
+    _, src_u, dst_u = lm_u2.get_paired_arrays(lm_sl_u, min_confidence=0.5)
+    _, src_l, dst_l = lm_l2.get_paired_arrays(lm_sl_l, min_confidence=0.5)
+    src_all = np.vstack([src_u, src_l])
+    dst_all = np.vstack([dst_u, dst_l])
+
+    ctrl, w, v = _fit_tps_3d(src_all, dst_all, reg=5e-3)
+    final_pos = _eval_tps_3d(new_pos, ctrl, w, v)
+
+    norm_body = MeshData(
+        name=f"{mh_body.name}_sl_tpose",
+        positions=final_pos,
+        uvs=mh_body.uvs.copy(),
+        normals=mh_body.normals.copy(),
+        face_vertex_indices=mh_body.face_vertex_indices.copy(),
+        face_uv_indices=mh_body.face_uv_indices.copy() if mh_body.face_uv_indices is not None else None,
+        face_normal_indices=mh_body.face_normal_indices.copy() if mh_body.face_normal_indices is not None else None,
+        source_vertex_indices=mh_body.source_vertex_indices.copy() if mh_body.source_vertex_indices is not None else None,
+        source_uv_indices=mh_body.source_uv_indices.copy() if mh_body.source_uv_indices is not None else None,
+    )
+    return compute_vertex_normals(norm_body)
