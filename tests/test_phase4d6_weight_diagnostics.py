@@ -14,6 +14,7 @@ from human2sl.core.weight_diagnostics import (
     build_weight_diagnostic_report,
     write_weight_diagnostic_report,
 )
+from human2sl.core.weight_transfer import MakeHumanWeights
 from human2sl.logging_config import ValidationError
 
 
@@ -114,17 +115,100 @@ def test_bilateral_audit_rejects_missing_bone_names():
     mesh, weights, _ = _fixture()
     with pytest.raises(ValidationError, match="missing bones"):
         audit_bilateral_symmetry(mesh, weights, [(0, 1)], {"missing.L": "mArmRight"})
-\nfunction content(value) {
-    const iterate =
-      typeof value === "string" ? undefined : value?.[iteratorKey];
-    if (typeof iterate !== "function") {
-      return emitBlock(value);
-    }
 
-    // Reuse the method from a potentially stateful getter, with its original
-    // receiver. The for-of loop closes the iterator if the host rejects a block.
-    const blocks = { [iteratorKey]: () => apply(iterate, value, []) };
-    for (const block of blocks) {
-      emitBlock(block);
-    }
-  }
+
+@pytest.mark.parametrize(
+    ("region", "target_path"),
+    [
+        ("head", "assets/reference/sl_avatar/head/avatar_head.llm"),
+        ("upper", "assets/reference/sl_avatar/upper/avatar_upper_body.llm"),
+        ("lower", "assets/reference/sl_avatar/lower/avatar_lower_body.llm"),
+    ],
+)
+def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path, tmp_path):
+    """Exercise diagnostics against all three pinned official SL regions."""
+    from pathlib import Path
+
+    from human2sl.core.coordinate_engine import (
+        CoordinateSystem,
+        apply_transform_to_mesh,
+        normalize_avatar_orientation,
+    )
+    from human2sl.core.geometric_bento_weights import transfer_projected_weights_to_bento_geometrically
+    from human2sl.core.geometric_weight_transfer import transfer_weights_across_topology
+    from human2sl.core.mesh_engine import load_obj
+    from human2sl.core.pose_normalization import normalize_pose_to_sl
+    from human2sl.core.skeleton_engine import (
+        convert_skeleton_coordinate_system,
+        load_makehuman_skeleton,
+        load_sl_bento_skeleton,
+    )
+    from human2sl.core.skeleton_mapping import map_makehuman_to_sl_skeleton
+    from human2sl.core.split_engine import split_body_upper_lower, split_head_and_body
+    from human2sl.core.weight_diagnostics import build_weight_diagnostic_report, write_weight_diagnostic_report
+    from human2sl.core.weight_transfer import load_makehuman_weights
+    from human2sl.io.llm_loader import load_llm
+
+    root = Path(__file__).resolve().parents[1]
+    source_full = load_obj(root / "assets/reference/makehuman/base.obj")
+    source_rig = load_makehuman_skeleton(root / "tests/fixtures/makehuman/default.mhskel", source_full)
+    split = split_head_and_body(source_full)
+    _, transform = normalize_avatar_orientation(
+        source_full, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+    )
+    source_rig_sl = convert_skeleton_coordinate_system(source_rig, transform)
+    target_skeleton = load_sl_bento_skeleton(root / "assets/reference/sl_avatar/avatar_skeleton.xml")
+    mapping = map_makehuman_to_sl_skeleton(source_rig_sl, target_skeleton)
+
+    if region == "head":
+        source_region = apply_transform_to_mesh(split.head_mesh, transform)
+    else:
+        body_sl = apply_transform_to_mesh(split.body_mesh, transform)
+        upper, lower = split_body_upper_lower(body_sl, waist_ratio=0.62)
+        source_region = upper if region == "upper" else lower
+
+    target_region = load_llm(root / target_path)
+    pose = normalize_pose_to_sl(source_region, target_region, region)
+    full_weights = load_makehuman_weights(
+        root / "tests/fixtures/makehuman/default_weights.mhw",
+        vertex_count=source_full.vertex_count,
+    )
+    assert source_region.source_vertex_indices is not None
+    original_to_local = np.full(source_full.vertex_count, -1, dtype=np.int32)
+    original_to_local[source_region.source_vertex_indices] = np.arange(
+        source_region.vertex_count, dtype=np.int32
+    )
+    local_groups = {}
+    for name, (indices, values) in full_weights.groups.items():
+        local = original_to_local[indices]
+        keep = local >= 0
+        local_groups[name] = (local[keep], values[keep])
+    local_weights = MakeHumanWeights(
+        groups=local_groups,
+        vertex_count=source_region.vertex_count,
+        metadata=full_weights.metadata,
+    )
+    projected = transfer_weights_across_topology(
+        pose.normalized_mesh, target_region, local_weights,
+        max_distance_m=0.06, max_normal_angle_deg=65.0,
+    )
+    resolved = transfer_projected_weights_to_bento_geometrically(
+        projected.weights, target_region, mapping, target_skeleton, strict=False,
+    )
+    report = build_weight_diagnostic_report(resolved, target_region)
+    json_path = tmp_path / f"{region}-weights.json"
+    markdown_path = tmp_path / f"{region}-weights.md"
+    write_weight_diagnostic_report(report, json_path, markdown_path)
+
+    assert report["mesh"]["vertex_count"] == target_region.vertex_count
+    assert report["summary"]["fanout_group_count"] >= 1
+    assert report["summary"]["max_influences"] <= 4
+    assert report["summary"]["max_weight_sum_error_recomputed"] < 1e-5
+    assert report["summary"]["vertices_over_four_influences"] == 0
+    assert report["fanout_groups"]
+    assert json_path.is_file() and markdown_path.is_file()
+    np.testing.assert_allclose(
+        resolved.weights.vertex_bone_weights.sum(axis=1),
+        np.ones(target_region.vertex_count),
+        atol=1e-5,
+    )
