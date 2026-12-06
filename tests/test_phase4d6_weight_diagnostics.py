@@ -217,6 +217,44 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     report = build_weight_diagnostic_report(resolved, target_region)
     output_dir = Path(os.environ.get("HUMAN2SL_DIAGNOSTICS_DIR", str(tmp_path)))
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Produce real COLLADA exports for the pinned official SL region meshes.
+    # These are structural/export-pipeline checks, not Viewer upload acceptance.
+    from human2sl.core.export_engine import (
+        SLExportPackage, export_sl_collada, validate_collada_dae,
+    )
+
+    collada_dir = output_dir / "collada"
+    dae_path = export_sl_collada(SLExportPackage(
+        mesh=target_region,
+        skeleton=target_skeleton,
+        weights=compact_weights,
+        output_dir=collada_dir,
+        asset_name=f"{region}_phase4d10",
+    ))
+    validate_collada_dae(dae_path)
+    dae_root = __import__("xml.etree.ElementTree", fromlist=["ElementTree"]).parse(dae_path).getroot()
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    joint_array = dae_root.find(
+        f".//c:Name_array[@id='{region}_phase4d10_skin_joints_arr']", ns
+    )
+    assert joint_array is not None
+    assert int(joint_array.attrib["count"]) == len(compact_weights.bone_names)
+    assert int(joint_array.attrib["count"]) <= 110
+    export_manifest = {
+        "region": region,
+        "dae_file": dae_path.name,
+        "vertex_count": target_region.vertex_count,
+        "face_count": target_region.face_count,
+        "skin_joint_count": int(joint_array.attrib["count"]),
+        "skin_joint_names": joint_array.text.split(),
+        "max_influences": 4,
+        "viewer_upload_verified": False,
+    }
+    (collada_dir / f"{region}-export-manifest.json").write_text(
+        json.dumps(export_manifest, indent=2, sort_keys=True), encoding="utf-8"
+    )
+
     json_path = output_dir / f"{region}-weights.json"
     markdown_path = output_dir / f"{region}-weights.md"
     write_weight_diagnostic_report(report, json_path, markdown_path)
