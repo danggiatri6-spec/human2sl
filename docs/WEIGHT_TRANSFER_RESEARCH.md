@@ -82,6 +82,9 @@ Research date: 2026-12-06
   - Rejected vertices remain empty and are counted by reason; later explicit mapping may apply a root fallback.
 - `tests/test_phase4d4_geometric_weight_transfer.py`
   - Tests topology transfer, normalization, opposite-normal rejection, distance rejection and source vertex-domain validation.
+  - Also runs an integration test with the repository's real 19,158-vertex MakeHuman `base.obj`, the upstream CC0 `default_weights.mhw`, and official SL `avatar_head.llm`. It splits the head while preserving original vertex provenance, aligns the source region, transfers the real sparse weights, and checks mapped-vertex normalization.
+- GitHub Actions run #15 completed: **81 passed, 13 skipped, 6 warnings** (Python 3.11 / Ubuntu).
+  - https://github.com/danggiatri6-spec/human2sl/actions/runs/47652806735
 
 ## Known remaining work
 
