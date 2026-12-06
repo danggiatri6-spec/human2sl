@@ -70,7 +70,7 @@ def test_real_sl_region_viewer_bind_space_audit(region, target_path, tmp_path):
     output_dir = Path(os.environ.get("HUMAN2SL_DIAGNOSTICS_DIR", str(tmp_path)))
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{region}-viewer-bind-space.json"
-    output_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    output_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     assert report["mesh"]["vertex_count"] == mesh.vertex_count
     assert report["skeleton"]["bone_count"] == 133
