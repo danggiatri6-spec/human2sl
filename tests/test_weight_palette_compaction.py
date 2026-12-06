@@ -10,7 +10,7 @@ def test_compacts_unused_bones_and_preserves_positive_influence_semantics():
     weights = WeightData(
         bone_names=["root", "hip", "unused", "chest", "also_unused"],
         vertex_bone_indices=np.array([[1, 3, 2, 0], [3, 1, 4, 0]], dtype=np.int32),
-        vertex_bone_weights=np.array([[0.7, 0.3, 0.0, 0.0], [0.2, 0.8, 0.0, 0.0]], dtype=np.float32),
+        vertex_bone_weights=np.array([[0.7, 0.2, 0.0, 0.1], [0.2, 0.7, 0.0, 0.1]], dtype=np.float32),
     )
     compact, remap = compact_weight_palette(weights)
     assert compact.bone_names == ["root", "hip", "chest"]
