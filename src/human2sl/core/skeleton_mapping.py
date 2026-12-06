@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import copy
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from human2sl.core.skeleton_engine import BentoSkeleton
+from human2sl.core.skeleton_engine import (
+    BentoSkeleton,
+    _mat3_to_euler_xyz_deg,
+    _rotation_only,
+)
 
 
 @dataclass(frozen=True)
@@ -104,6 +109,113 @@ for _sl_f, _mh_f in _FINGER_PAIRS:
                 "direct_name",
                 0.92,
             )
+
+
+def _rotation_between_vectors(source: np.ndarray, target: np.ndarray) -> np.ndarray:
+    """Return the minimal proper rotation taking source direction onto target."""
+    a = np.asarray(source, dtype=np.float64)
+    b = np.asarray(target, dtype=np.float64)
+    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    if na < 1e-8 or nb < 1e-8:
+        raise ValueError("Cannot align a zero-length bone direction.")
+    a /= na
+    b /= nb
+    dot = float(np.clip(np.dot(a, b), -1.0, 1.0))
+    if dot > 1.0 - 1e-10:
+        return np.eye(3, dtype=np.float64)
+    if dot < -1.0 + 1e-10:
+        basis = np.eye(3)[int(np.argmin(np.abs(a)))]
+        axis = np.cross(a, basis)
+        axis /= np.linalg.norm(axis)
+        return (2.0 * np.outer(axis, axis) - np.eye(3)).astype(np.float64)
+    v = np.cross(a, b)
+    skew = np.array([
+        [0.0, -v[2], v[1]],
+        [v[2], 0.0, -v[0]],
+        [-v[1], v[0], 0.0],
+    ], dtype=np.float64)
+    return np.eye(3) + skew + (skew @ skew) / (1.0 + dot)
+
+
+def align_makehuman_arms_to_sl_t_pose(
+    makehuman_skeleton: BentoSkeleton,
+    sl_skeleton: BentoSkeleton,
+) -> Tuple[BentoSkeleton, Dict[str, float]]:
+    """Return a copied MakeHuman skeleton with both arm/hand subtrees T-pose aligned.
+
+    The source shoulder-to-wrist direction is rotated onto the corresponding
+    SL shoulder-to-wrist direction. Each rotation is applied to the complete
+    upper-arm descendant subtree about the shoulder joint, preserving all
+    internal bone lengths and finger-chain relationships.
+    """
+    if makehuman_skeleton.coordinate_system != sl_skeleton.coordinate_system:
+        raise ValueError("MakeHuman and SL skeletons must use the same coordinate system.")
+    source = copy.deepcopy(makehuman_skeleton)
+    source.validate_hierarchy()
+    sl_skeleton.validate_hierarchy()
+    source.recompute_global_transforms()
+
+    side_specs = (
+        ("Left", "upperarm01.L", "wrist.L", "mShoulderLeft", "mWristLeft"),
+        ("Right", "upperarm01.R", "wrist.R", "mShoulderRight", "mWristRight"),
+    )
+    applied: Dict[str, float] = {}
+
+    for side, root_name, wrist_name, sl_shoulder_name, sl_wrist_name in side_specs:
+        required = (root_name, wrist_name)
+        if any(name not in source.bones for name in required):
+            raise ValueError(f"MakeHuman skeleton is missing {side} arm bones: {required}")
+        if sl_shoulder_name not in sl_skeleton.bones or sl_wrist_name not in sl_skeleton.bones:
+            raise ValueError(f"SL skeleton is missing {side} shoulder/wrist landmarks.")
+
+        src_start = np.asarray(source.bones[root_name].world_position, dtype=np.float64)
+        src_end = np.asarray(source.bones[wrist_name].world_position, dtype=np.float64)
+        dst_start = np.asarray(sl_skeleton.bones[sl_shoulder_name].world_position, dtype=np.float64)
+        dst_end = np.asarray(sl_skeleton.bones[sl_wrist_name].world_position, dtype=np.float64)
+        rotation = _rotation_between_vectors(src_end - src_start, dst_end - dst_start)
+        pivot = src_start
+        world_rotation = np.eye(4, dtype=np.float64)
+        world_rotation[:3, :3] = rotation
+        world_rotation[:3, 3] = pivot - rotation @ pivot
+
+        subtree: List[str] = []
+        stack = [root_name]
+        while stack:
+            current = stack.pop()
+            if current in subtree:
+                raise ValueError(f"Cycle detected while aligning {side} arm subtree at '{current}'.")
+            subtree.append(current)
+            stack.extend(reversed(source.bones[current].children))
+
+        old_globals = {
+            name: source.bones[name].global_transform.astype(np.float64).copy()
+            for name in subtree
+        }
+        for name in subtree:
+            source.bones[name].global_transform = (
+                world_rotation @ old_globals[name]
+            ).astype(np.float32)
+
+        applied[side] = float(np.degrees(np.arccos(np.clip(
+            np.dot((src_end - src_start) / np.linalg.norm(src_end - src_start),
+                   (dst_end - dst_start) / np.linalg.norm(dst_end - dst_start)),
+            -1.0, 1.0
+        ))))
+
+        # Rebuild locals for the complete hierarchy after the world-space edit.
+        for bone in source.traverse_preorder():
+            global_matrix = bone.global_transform.astype(np.float64)
+            if bone.parent is None:
+                local = global_matrix
+            else:
+                parent_global = source.bones[bone.parent].global_transform.astype(np.float64)
+                local = np.linalg.solve(parent_global, global_matrix)
+            bone.local_transform = local.astype(np.float32)
+            bone.bind_position = tuple(float(v) for v in local[:3, 3])
+            bone.bind_rotation = _mat3_to_euler_xyz_deg(_rotation_only(local[:3, :3]))
+
+    source.recompute_global_transforms()
+    return source, applied
 
 
 def _rotation_error_degrees(source_global: np.ndarray, target_global: np.ndarray) -> float:

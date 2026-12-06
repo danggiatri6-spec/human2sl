@@ -174,3 +174,91 @@ def test_makehuman_missing_joint_is_rejected_not_origin_fallback(tmp_path: Path)
     mesh = MeshData(name="fixture", positions=np.array([[0.0, 0.0, 0.0]], dtype=np.float32))
     with pytest.raises(ValidationError, match="no 'head' joint definition"):
         load_makehuman_skeleton(rig_path, mesh)
+
+
+def test_arm_skeleton_pose_alignment_rotates_full_hand_subtree() -> None:
+    from human2sl.core.skeleton_engine import _make_mat4
+    from human2sl.core.skeleton_mapping import align_makehuman_arms_to_sl_t_pose
+
+    source_bones = {
+        "root": BentoBone(name="root", children=["upperarm01.L", "upperarm01.R"]),
+        "upperarm01.L": BentoBone(
+            name="upperarm01.L", parent="root", children=["lowerarm01.L"],
+            local_transform=_make_mat4((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+        "lowerarm01.L": BentoBone(
+            name="lowerarm01.L", parent="upperarm01.L", children=["wrist.L"],
+            local_transform=_make_mat4((1.0, -1.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+        "wrist.L": BentoBone(
+            name="wrist.L", parent="lowerarm01.L", children=["finger.L"],
+            local_transform=_make_mat4((1.0, -1.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+        "finger.L": BentoBone(
+            name="finger.L", parent="wrist.L",
+            local_transform=_make_mat4((0.2, 0.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+        "upperarm01.R": BentoBone(
+            name="upperarm01.R", parent="root", children=["lowerarm01.R"],
+            local_transform=_make_mat4((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+        "lowerarm01.R": BentoBone(
+            name="lowerarm01.R", parent="upperarm01.R", children=["wrist.R"],
+            local_transform=_make_mat4((1.0, 1.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+        "wrist.R": BentoBone(
+            name="wrist.R", parent="lowerarm01.R",
+            local_transform=_make_mat4((1.0, 1.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+    }
+    source = BentoSkeleton(
+        "mh_fixture", "1.0", CoordinateSystem.SL_Z_UP,
+        bones=source_bones, root_bone="root"
+    )
+    source.validate_hierarchy()
+    source.recompute_global_transforms()
+
+    target_bones = {
+        "root": BentoBone(name="root", children=[
+            "mShoulderLeft", "mWristLeft", "mShoulderRight", "mWristRight"
+        ]),
+        "mShoulderLeft": BentoBone(name="mShoulderLeft", parent="root"),
+        "mWristLeft": BentoBone(
+            name="mWristLeft", parent="root",
+            local_transform=_make_mat4((2.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+        "mShoulderRight": BentoBone(name="mShoulderRight", parent="root"),
+        "mWristRight": BentoBone(
+            name="mWristRight", parent="root",
+            local_transform=_make_mat4((2.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+        ),
+    }
+    target = BentoSkeleton(
+        "sl_fixture", "1.0", CoordinateSystem.SL_Z_UP,
+        bones=target_bones, root_bone="root"
+    )
+    target.validate_hierarchy()
+    target.recompute_global_transforms()
+
+    aligned, angles = align_makehuman_arms_to_sl_t_pose(source, target)
+    for side, wrist in (("Left", "wrist.L"), ("Right", "wrist.R")):
+        shoulder = "upperarm01.L" if side == "Left" else "upperarm01.R"
+        vec = (
+            np.asarray(aligned.bones[wrist].world_position)
+            - np.asarray(aligned.bones[shoulder].world_position)
+        )
+        assert vec[0] > 0
+        assert abs(float(vec[1])) < 1e-5
+        assert angles[side] > 0
+    # The finger remains a descendant of the rotated arm and its segment length is preserved.
+    before_len = np.linalg.norm(
+        np.asarray(source.bones["finger.L"].world_position)
+        - np.asarray(source.bones["wrist.L"].world_position)
+    )
+    after_len = np.linalg.norm(
+        np.asarray(aligned.bones["finger.L"].world_position)
+        - np.asarray(aligned.bones["wrist.L"].world_position)
+    )
+    assert after_len == pytest.approx(before_len, abs=1e-5)
+    # Alignment is non-destructive.
+    assert np.allclose(source.bones["wrist.L"].world_position, (2.0, -2.0, 0.0))
