@@ -132,3 +132,33 @@ def test_viewer_audit_rejects_vertex_weights_stream_count_mismatch(tmp_path):
 
     with pytest.raises(ValidationError, match="vcount"):
         audit_collada_skin_for_viewer(path)
+
+
+
+def test_viewer_audit_requires_transform_sid_on_joint_nodes(tmp_path):
+    import pytest
+    from human2sl.logging_config import ValidationError
+
+    mesh = MeshData(
+        name="one_vertex",
+        positions=np.array([[0.0, 0.0, 0.0]], dtype=np.float32),
+        face_vertex_indices=np.zeros((0, 3), dtype=np.int32),
+    )
+    weights = WeightData(
+        bone_names=["mTorso", "mHead"],
+        vertex_bone_indices=np.array([[0, 0, 0, 1]], dtype=np.int32),
+        vertex_bone_weights=np.array([[0.2, 0.3, 0.0, 0.5]], dtype=np.float32),
+    )
+    path = export_sl_collada(SLExportPackage(
+        mesh=mesh, skeleton=_skeleton(), weights=weights,
+        output_dir=tmp_path, asset_name="bad_joint_sid",
+    ))
+    tree = ET.parse(path)
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    node = tree.find(".//c:node[@id='mHead']/c:matrix", ns)
+    assert node is not None
+    node.attrib["sid"] = "matrix"
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+    with pytest.raises(ValidationError, match="sid='transform'"):
+        audit_collada_skin_for_viewer(path)
