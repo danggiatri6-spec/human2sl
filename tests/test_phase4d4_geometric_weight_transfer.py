@@ -3,7 +3,7 @@ import pytest
 
 from human2sl.core.geometric_weight_transfer import transfer_weights_across_topology
 from human2sl.core.models import MeshData
-from human2sl.core.weight_transfer import MakeHumanWeights
+from human2sl.core.weight_transfer import MakeHumanWeights, load_makehuman_weights
 from human2sl.logging_config import ValidationError
 
 
