@@ -14,7 +14,7 @@ from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_s
 from human2sl.core.texture_engine import save_texture
 from human2sl.core.weight_engine import compact_weight_palette, validate_weights_for_sl
 from human2sl.logging_config import ExportError
-from human2sl.specs.sl_spec import SL_SUPPORTED_TEXTURE_SIZES
+from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT, SL_SUPPORTED_TEXTURE_SIZES
 
 COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
 
@@ -209,7 +209,7 @@ def export_sl_collada(package: SLExportPackage) -> Path:
         skel: BentoSkeleton = package.skeleton  # type: ignore[assignment]
         weights: WeightData = package.weights  # type: ignore[assignment]
         try:
-            weights, _joint_index_remap = compact_weight_palette(weights, max_joints=110)
+            weights, _joint_index_remap = compact_weight_palette(weights, max_joints=SL_MAX_JOINTS_PER_MESH_OBJECT)
         except Exception as exc:
             raise ExportError(f"Cannot build Second Life mesh joint palette: {exc}") from exc
         lib_ctrl = ET.SubElement(root, "library_controllers")
