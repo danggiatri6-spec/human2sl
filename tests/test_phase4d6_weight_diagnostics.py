@@ -221,6 +221,7 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
 
     # Produce real COLLADA exports for the pinned official SL region meshes.
     # These are structural/export-pipeline checks, not Viewer upload acceptance.
+    from human2sl.core.collada_viewer_audit import audit_collada_skin_for_viewer
     from human2sl.core.export_engine import (
         SLExportPackage, export_sl_collada, validate_collada_dae,
     )
@@ -234,6 +235,10 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         asset_name=f"{region}_phase4d10",
     ))
     validate_collada_dae(dae_path)
+    viewer_audit = audit_collada_skin_for_viewer(dae_path)
+    assert viewer_audit[\"skinned\"] is True
+    assert viewer_audit[\"controllers\"][0][\"max_bind_identity_error\"] < 2e-4
+    assert viewer_audit[\"controllers\"][0][\"max_weight_sum_error\"] < 1e-4
     dae_root = ET.parse(dae_path).getroot()
     ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
     joint_array = dae_root.find(
