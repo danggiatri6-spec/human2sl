@@ -11,7 +11,8 @@ Second Life per-mesh skin-joint limit despite a mesh using only a subset.
 ## Implementation
 
 - `compact_weight_palette` builds a stable palette from bone indices that
-  occur in slots with strictly positive weights.
+  occur in slots with strictly positive weights, then can append explicitly
+  required Viewer rig joints that have no positive influences.
 - The old-index to compact-index map is explicit and returned to callers.
 - Positive influence names and weights are preserved exactly; per-vertex
   weight sums and the four-influence validation are rechecked.
