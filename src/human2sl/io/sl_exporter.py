@@ -7,7 +7,7 @@ from pathlib import Path
 from human2sl.core.export_engine import (
     ExportValidationResult,
     SLExportPackage,
-    export_sl_collada_stub,
+    export_sl_collada,
     validate_sl_export_package,
 )
 
@@ -18,5 +18,5 @@ def validate_export(package: SLExportPackage) -> ExportValidationResult:
 
 
 def export_to_sl(package: SLExportPackage) -> Path:
-    """Export an SLExportPackage to Second Life format."""
-    return export_sl_collada_stub(package)
+    """Export an SLExportPackage to Second Life Collada (.dae) format."""
+    return export_sl_collada(package)

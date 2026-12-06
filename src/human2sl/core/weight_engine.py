@@ -1,10 +1,14 @@
-"""Weight Engine: vertex weight normalization and SL 4-influence validation."""
+"""Weight Engine: SL Bento vertex weight calculation, normalization, and 4-influence enforcement."""
 
 from __future__ import annotations
 
-import numpy as np
+from typing import Dict, List, Tuple
 
-from human2sl.core.models import WeightData
+import numpy as np
+from numpy.typing import NDArray
+
+from human2sl.core.models import MeshData, WeightData
+from human2sl.core.skeleton_engine import BentoSkeleton
 from human2sl.logging_config import ValidationError
 from human2sl.specs.sl_spec import SL_MAX_BONE_INFLUENCES
 
@@ -20,6 +24,51 @@ def normalize_weights(weights: WeightData) -> WeightData:
         vertex_bone_indices=weights.vertex_bone_indices.copy(),
         vertex_bone_weights=w,
     )
+
+
+def compute_bento_weights(
+    mesh: MeshData,
+    skeleton: BentoSkeleton,
+    max_influences: int = SL_MAX_BONE_INFLUENCES,
+    mapped_only: bool = True,
+) -> WeightData:
+    """Compute smooth inverse-distance skinning weights from mesh vertices to SL Bento bones."""
+    mesh.validate()
+    if max_influences < 1 or max_influences > SL_MAX_BONE_INFLUENCES:
+        raise ValidationError(f"max_influences must be in [1, {SL_MAX_BONE_INFLUENCES}]")
+
+    candidate_bones = [
+        b
+        for b in skeleton.traverse_preorder()
+        if (not mapped_only or b.mapping_status != "unmappable")
+    ]
+    if not candidate_bones:
+        candidate_bones = list(skeleton.bones.values())
+    if not candidate_bones:
+        raise ValidationError("Skeleton has no bones for weight calculation.")
+
+    bone_names = [b.name for b in candidate_bones]
+    # Use bone midpoint (head + 0.5 * end) or world_position for distance weighting
+    bone_centers = np.array([b.world_position for b in candidate_bones], dtype=np.float32)  # (B, 3)
+
+    v_pos = mesh.positions  # (V, 3)
+    dists = np.linalg.norm(v_pos[:, None, :] - bone_centers[None, :, :], axis=2)  # (V, B)
+
+    k = min(max_influences, len(bone_names))
+    top_idx = np.argpartition(dists, k - 1, axis=1)[:, :k].astype(np.int32)
+    top_dists = np.take_along_axis(dists, top_idx, axis=1)
+
+    # Smooth Gaussian/inverse-distance falloff
+    raw_w = 1.0 / np.maximum(top_dists ** 2, 1e-5)
+    raw_w = raw_w / raw_w.sum(axis=1, keepdims=True)
+
+    weights = WeightData(
+        bone_names=bone_names,
+        vertex_bone_indices=top_idx,
+        vertex_bone_weights=raw_w.astype(np.float32),
+    )
+    validate_weights_for_sl(weights)
+    return weights
 
 
 def validate_weights_for_sl(weights: WeightData) -> None:

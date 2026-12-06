@@ -53,12 +53,13 @@ def test_skeleton_and_morph_validation() -> None:
     validate_morph_target(mesh, morph)
 
 
-def test_sl_export_validation_and_stub() -> None:
+def test_sl_export_validation_and_dae_output(tmp_path: Path) -> None:
     mesh = load_obj(FIXTURE_OBJ)
-    pkg = SLExportPackage(mesh=mesh, diffuse_texture=create_checker_texture(1024, 64))
+    pkg = SLExportPackage(mesh=mesh, diffuse_texture=create_checker_texture(1024, 64), output_dir=tmp_path)
     res = validate_export(pkg)
     assert res.is_valid
     assert res.errors == []
 
-    with pytest.raises(NotImplementedError):
-        export_to_sl(pkg)
+    dae_path = export_to_sl(pkg)
+    assert dae_path.is_file()
+    assert dae_path.suffix == ".dae"

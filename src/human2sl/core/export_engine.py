@@ -1,16 +1,22 @@
-"""SL Export Engine: Second Life export contract and asset pre-flight validation."""
+"""SL Export Engine: autonomous Collada 1.4.1 (.dae) generator and SL compatibility validator."""
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
+
+import numpy as np
 
 from human2sl.core.models import MeshData, SkeletonData, TextureData, WeightData
-from human2sl.core.skeleton_engine import validate_skeleton_for_sl
+from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_sl
+from human2sl.core.texture_engine import save_texture
 from human2sl.core.weight_engine import validate_weights_for_sl
 from human2sl.logging_config import ExportError
 from human2sl.specs.sl_spec import SL_SUPPORTED_TEXTURE_SIZES
+
+COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
 
 
 @dataclass
@@ -19,7 +25,7 @@ class SLExportPackage:
 
     mesh: MeshData
     diffuse_texture: Optional[TextureData] = None
-    skeleton: Optional[SkeletonData] = None
+    skeleton: Optional[SkeletonData | BentoSkeleton] = None
     weights: Optional[WeightData] = None
     output_dir: Path = Path("export")
     asset_name: str = "avatar_part"
@@ -67,11 +73,212 @@ def validate_sl_export_package(package: SLExportPackage) -> ExportValidationResu
     return ExportValidationResult(is_valid=len(errors) == 0, errors=errors, warnings=warnings)
 
 
+def _fmt_floats(arr: np.ndarray) -> str:
+    return " ".join(f"{float(x):.6f}" for x in arr.ravel())
+
+
+def _fmt_ints(arr: np.ndarray) -> str:
+    return " ".join(str(int(x)) for x in arr.ravel())
+
+
+def export_sl_collada(package: SLExportPackage) -> Path:
+    """Export an SLExportPackage to a standalone Collada 1.4.1 (.dae) file (no Blender)."""
+    val = validate_sl_export_package(package)
+    if not val.is_valid:
+        raise ExportError("; ".join(val.errors))
+
+    out_dir = Path(package.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dae_path = out_dir / f"{package.asset_name}.dae"
+
+    ET.register_namespace("", COLLADA_NS)
+    root = ET.Element(f"{{{COLLADA_NS}}}COLLADA", version="1.4.1")
+
+    asset = ET.SubElement(root, "asset")
+    contrib = ET.SubElement(asset, "contributor")
+    ET.SubElement(contrib, "authoring_tool").text = "human2sl"
+    ET.SubElement(asset, "unit", name="meter", meter="1")
+    ET.SubElement(asset, "up_axis").text = "Z_UP"
+
+    # Optional texture & material
+    mat_id = f"{package.asset_name}_mat"
+    if package.diffuse_texture is not None:
+        tex_name = f"{package.asset_name}_diffuse.png"
+        save_texture(package.diffuse_texture, out_dir / tex_name)
+        lib_img = ET.SubElement(root, "library_images")
+        img_el = ET.SubElement(lib_img, "image", id=f"{package.asset_name}_img", name=tex_name)
+        ET.SubElement(img_el, "init_from").text = tex_name
+
+        lib_eff = ET.SubElement(root, "library_effects")
+        eff = ET.SubElement(lib_eff, "effect", id=f"{mat_id}_eff")
+        prof = ET.SubElement(eff, "profile_COMMON")
+        newp1 = ET.SubElement(prof, "newparam", sid="tex_surface")
+        surf = ET.SubElement(newp1, "surface", type="2D")
+        ET.SubElement(surf, "init_from").text = f"{package.asset_name}_img"
+        newp2 = ET.SubElement(prof, "newparam", sid="tex_sampler")
+        samp = ET.SubElement(newp2, "sampler2D")
+        ET.SubElement(samp, "source").text = "tex_surface"
+        tech = ET.SubElement(prof, "technique", sid="common")
+        lam = ET.SubElement(tech, "lambert")
+        diff = ET.SubElement(lam, "diffuse")
+        ET.SubElement(diff, "texture", texture="tex_sampler", texcoord="UVMap")
+
+        lib_mat = ET.SubElement(root, "library_materials")
+        mat = ET.SubElement(lib_mat, "material", id=mat_id, name=mat_id)
+        ET.SubElement(mat, "instance_effect", url=f"#{mat_id}_eff")
+
+    # Geometry
+    mesh = package.mesh
+    geom_id = f"{package.asset_name}_geom"
+    lib_geom = ET.SubElement(root, "library_geometries")
+    geom = ET.SubElement(lib_geom, "geometry", id=geom_id, name=mesh.name)
+    m_el = ET.SubElement(geom, "mesh")
+
+    # Positions
+    pos_src = ET.SubElement(m_el, "source", id=f"{geom_id}_pos")
+    ET.SubElement(pos_src, "float_array", id=f"{geom_id}_pos_arr", count=str(mesh.vertex_count * 3)).text = _fmt_floats(mesh.positions)
+    pos_tc = ET.SubElement(pos_src, "technique_common")
+    pos_acc = ET.SubElement(pos_tc, "accessor", source=f"#{geom_id}_pos_arr", count=str(mesh.vertex_count), stride="3")
+    for ax in ("X", "Y", "Z"):
+        ET.SubElement(pos_acc, "param", name=ax, type="float")
+
+    # Normals
+    has_norms = mesh.has_normals and mesh.face_normal_indices is not None
+    if has_norms:
+        n_src = ET.SubElement(m_el, "source", id=f"{geom_id}_norm")
+        ET.SubElement(n_src, "float_array", id=f"{geom_id}_norm_arr", count=str(mesh.normals.shape[0] * 3)).text = _fmt_floats(mesh.normals)
+        n_tc = ET.SubElement(n_src, "technique_common")
+        n_acc = ET.SubElement(n_tc, "accessor", source=f"#{geom_id}_norm_arr", count=str(mesh.normals.shape[0]), stride="3")
+        for ax in ("X", "Y", "Z"):
+            ET.SubElement(n_acc, "param", name=ax, type="float")
+
+    # UVs
+    has_uvs = mesh.has_uvs and mesh.face_uv_indices is not None
+    if has_uvs:
+        uv_src = ET.SubElement(m_el, "source", id=f"{geom_id}_uv")
+        ET.SubElement(uv_src, "float_array", id=f"{geom_id}_uv_arr", count=str(mesh.uvs.shape[0] * 2)).text = _fmt_floats(mesh.uvs)
+        uv_tc = ET.SubElement(uv_src, "technique_common")
+        uv_acc = ET.SubElement(uv_tc, "accessor", source=f"#{geom_id}_uv_arr", count=str(mesh.uvs.shape[0]), stride="2")
+        for ax in ("S", "T"):
+            ET.SubElement(uv_acc, "param", name=ax, type="float")
+
+    verts_el = ET.SubElement(m_el, "vertices", id=f"{geom_id}_verts")
+    ET.SubElement(verts_el, "input", semantic="POSITION", source=f"#{geom_id}_pos")
+
+    tris_el = ET.SubElement(m_el, "triangles", count=str(mesh.face_count), material=mat_id)
+    offset = 0
+    ET.SubElement(tris_el, "input", semantic="VERTEX", source=f"#{geom_id}_verts", offset=str(offset))
+    idx_cols = [mesh.face_vertex_indices.reshape(-1)]
+    if has_norms and mesh.face_normal_indices is not None:
+        offset += 1
+        ET.SubElement(tris_el, "input", semantic="NORMAL", source=f"#{geom_id}_norm", offset=str(offset))
+        idx_cols.append(mesh.face_normal_indices.reshape(-1))
+    if has_uvs and mesh.face_uv_indices is not None:
+        offset += 1
+        ET.SubElement(tris_el, "input", semantic="TEXCOORD", source=f"#{geom_id}_uv", offset=str(offset), set="0")
+        idx_cols.append(mesh.face_uv_indices.reshape(-1))
+
+    p_arr = np.column_stack(idx_cols).reshape(-1)
+    ET.SubElement(tris_el, "p").text = _fmt_ints(p_arr)
+
+    # Optional Skin Controller
+    ctrl_id = f"{package.asset_name}_skin"
+    has_skin = isinstance(package.skeleton, BentoSkeleton) and package.weights is not None
+    if has_skin:
+        skel: BentoSkeleton = package.skeleton  # type: ignore[assignment]
+        weights: WeightData = package.weights  # type: ignore[assignment]
+        lib_ctrl = ET.SubElement(root, "library_controllers")
+        ctrl = ET.SubElement(lib_ctrl, "controller", id=ctrl_id, name=ctrl_id)
+        skin = ET.SubElement(ctrl, "skin", source=f"#{geom_id}")
+        ET.SubElement(skin, "bind_shape_matrix").text = _fmt_floats(np.eye(4, dtype=np.float32))
+
+        j_src = ET.SubElement(skin, "source", id=f"{ctrl_id}_joints")
+        ET.SubElement(j_src, "Name_array", id=f"{ctrl_id}_joints_arr", count=str(len(weights.bone_names))).text = " ".join(weights.bone_names)
+        j_tc = ET.SubElement(j_src, "technique_common")
+        j_acc = ET.SubElement(j_tc, "accessor", source=f"#{ctrl_id}_joints_arr", count=str(len(weights.bone_names)), stride="1")
+        ET.SubElement(j_acc, "param", name="JOINT", type="name")
+
+        inv_mats = []
+        for bname in weights.bone_names:
+            gmat = skel.bones[bname].global_transform if bname in skel.bones else np.eye(4, dtype=np.float32)
+            inv_mats.append(np.linalg.inv(gmat))
+        ibm_arr = np.stack(inv_mats, axis=0)
+        ibm_src = ET.SubElement(skin, "source", id=f"{ctrl_id}_ibm")
+        ET.SubElement(ibm_src, "float_array", id=f"{ctrl_id}_ibm_arr", count=str(len(weights.bone_names) * 16)).text = _fmt_floats(ibm_arr)
+        ibm_tc = ET.SubElement(ibm_src, "technique_common")
+        ibm_acc = ET.SubElement(ibm_tc, "accessor", source=f"#{ctrl_id}_ibm_arr", count=str(len(weights.bone_names)), stride="16")
+        ET.SubElement(ibm_acc, "param", name="TRANSFORM", type="float4x4")
+
+        flat_w = weights.vertex_bone_weights.reshape(-1)
+        w_src = ET.SubElement(skin, "source", id=f"{ctrl_id}_weights")
+        ET.SubElement(w_src, "float_array", id=f"{ctrl_id}_weights_arr", count=str(flat_w.size)).text = _fmt_floats(flat_w)
+        w_tc = ET.SubElement(w_src, "technique_common")
+        w_acc = ET.SubElement(w_tc, "accessor", source=f"#{ctrl_id}_weights_arr", count=str(flat_w.size), stride="1")
+        ET.SubElement(w_acc, "param", name="WEIGHT", type="float")
+
+        joints_el = ET.SubElement(skin, "joints")
+        ET.SubElement(joints_el, "input", semantic="JOINT", source=f"#{ctrl_id}_joints")
+        ET.SubElement(joints_el, "input", semantic="INV_BIND_MATRIX", source=f"#{ctrl_id}_ibm")
+
+        v_count, k = weights.vertex_bone_indices.shape
+        vw_el = ET.SubElement(skin, "vertex_weights", count=str(v_count))
+        ET.SubElement(vw_el, "input", semantic="JOINT", source=f"#{ctrl_id}_joints", offset="0")
+        ET.SubElement(vw_el, "input", semantic="WEIGHT", source=f"#{ctrl_id}_weights", offset="1")
+        ET.SubElement(vw_el, "vcount").text = " ".join([str(k)] * v_count)
+        w_idx = np.arange(flat_w.size, dtype=np.int32).reshape((v_count, k))
+        v_pairs = np.stack([weights.vertex_bone_indices, w_idx], axis=2).reshape(-1)
+        ET.SubElement(vw_el, "v").text = _fmt_ints(v_pairs)
+
+    # Visual Scene
+    lib_vs = ET.SubElement(root, "library_visual_scenes")
+    vs = ET.SubElement(lib_vs, "visual_scene", id="Scene", name="Scene")
+
+    if has_skin and isinstance(package.skeleton, BentoSkeleton):
+        skel = package.skeleton
+        node_map: Dict[str, ET.Element] = {}
+        for bone in skel.traverse_preorder():
+            parent_el = vs if bone.parent is None else node_map.get(bone.parent, vs)
+            j_node = ET.SubElement(parent_el, "node", id=bone.name, name=bone.name, sid=bone.name, type="JOINT")
+            ET.SubElement(j_node, "matrix", sid="transform").text = _fmt_floats(bone.local_transform)
+            node_map[bone.name] = j_node
+
+        mesh_node = ET.SubElement(vs, "node", id=package.asset_name, name=package.asset_name, type="NODE")
+        inst_c = ET.SubElement(mesh_node, "instance_controller", url=f"#{ctrl_id}")
+        if skel.root_bone:
+            ET.SubElement(inst_c, "skeleton").text = f"#{skel.root_bone}"
+        if package.diffuse_texture is not None:
+            bm = ET.SubElement(inst_c, "bind_material")
+            tc = ET.SubElement(bm, "technique_common")
+            ET.SubElement(tc, "instance_material", symbol=mat_id, target=f"#{mat_id}")
+    else:
+        mesh_node = ET.SubElement(vs, "node", id=package.asset_name, name=package.asset_name, type="NODE")
+        inst_g = ET.SubElement(mesh_node, "instance_geometry", url=f"#{geom_id}")
+        if package.diffuse_texture is not None:
+            bm = ET.SubElement(inst_g, "bind_material")
+            tc = ET.SubElement(bm, "technique_common")
+            ET.SubElement(tc, "instance_material", symbol=mat_id, target=f"#{mat_id}")
+
+    scene = ET.SubElement(root, "scene")
+    ET.SubElement(scene, "instance_visual_scene", url="#Scene")
+
+    ET.ElementTree(root).write(dae_path, encoding="utf-8", xml_declaration=True)
+    return dae_path
+
+
+def validate_collada_dae(dae_path: str | Path) -> None:
+    """Parse and verify exported Collada .dae structure."""
+    path = Path(dae_path)
+    if not path.is_file():
+        raise ExportError(f"Collada file not found: {path}")
+    tree = ET.parse(path)
+    root = tree.getroot()
+    ns = {"c": COLLADA_NS}
+    if root.find("c:library_geometries/c:geometry", ns) is None:
+        raise ExportError("Collada DAE missing geometry.")
+    if root.find("c:library_visual_scenes/c:visual_scene", ns) is None:
+        raise ExportError("Collada DAE missing visual_scene.")
+
+
 def export_sl_collada_stub(package: SLExportPackage) -> Path:
-    """Interface placeholder for Phase 4 autonomous Collada (.dae) export."""
-    result = validate_sl_export_package(package)
-    if not result.is_valid:
-        raise ExportError("; ".join(result.errors))
-    raise NotImplementedError(
-        "Full Collada (.dae) generation will be implemented in Phase 4 (feat/rigging-export)."
-    )
+    """Backward-compatible alias delegating to autonomous export_sl_collada."""
+    return export_sl_collada(package)

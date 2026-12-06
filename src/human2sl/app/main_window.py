@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QImage, QPixmap
@@ -20,8 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from human2sl.core.coordinate_engine import CoordinateSystem, apply_transform_to_mesh, normalize_avatar_orientation
+from human2sl.core.export_engine import SLExportPackage, export_sl_collada, validate_collada_dae
 from human2sl.core.mesh_engine import extract_group, load_obj
 from human2sl.core.models import MeshData, TextureData, UVMapData
+from human2sl.core.skeleton_engine import BentoSkeleton, load_sl_bento_skeleton
+from human2sl.core.skin_pipeline import run_full_avatar_skin_pipeline
 from human2sl.core.split_engine import HeadBodySplitResult, split_head_and_body
 from human2sl.core.texture_engine import create_checker_texture, load_texture
 from human2sl.core.uv_analysis import (
@@ -31,32 +36,55 @@ from human2sl.core.uv_analysis import (
     render_head_body_uv_map,
 )
 from human2sl.core.uv_engine import analyze_uv_stats, extract_uv_map, render_uv_layout_image
+from human2sl.core.weight_engine import compute_bento_weights
 from human2sl.logging_config import Human2SLError
 from human2sl.preview.gl_viewport import GLViewport
 
 logger = logging.getLogger(__name__)
 
 
+def resolve_sl_ref_dir() -> Path:
+    """Locate bundled SL reference assets in both dev and frozen PyInstaller builds."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidate = Path(sys._MEIPASS) / "assets" / "reference" / "sl_avatar"
+        if candidate.is_dir():
+            return candidate
+    return Path(__file__).resolve().parents[3] / "assets" / "reference" / "sl_avatar"
+
+
 class MainWindow(QMainWindow):
-    """Standalone Windows desktop window hosting 3D viewport and UV/model inspector."""
+    """Standalone Windows desktop window hosting 3D viewport, UV inspector, and SL export."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("human2sl - Offline MakeHuman to Second Life Converter")
         self.resize(1240, 800)
 
+        self._obj_path: Optional[Path] = None
+        self._tex_path: Optional[Path] = None
         self._mesh: Optional[MeshData] = None
         self._uv_map: Optional[UVMapData] = None
         self._split: Optional[HeadBodySplitResult] = None
         self._uv_report: Optional[UVAnalysisReport] = None
         self._texture: Optional[TextureData] = None
+        self._sl_skeleton: Optional[BentoSkeleton] = None
 
         self.viewport = GLViewport(self)
         self.setCentralWidget(self.viewport)
 
         self._build_uv_dock()
         self._build_actions_and_menus()
+        self._load_default_sl_skeleton()
         self.statusBar().showMessage("Ready (Offline Mode - Zero External 3D Dependencies)")
+
+    def _load_default_sl_skeleton(self) -> None:
+        skel_xml = resolve_sl_ref_dir() / "avatar_skeleton.xml"
+        if skel_xml.is_file():
+            try:
+                self._sl_skeleton = load_sl_bento_skeleton(skel_xml)
+                self.viewport.set_skeleton(self._sl_skeleton)
+            except Exception:
+                logger.exception("Failed to load bundled SL Bento skeleton")
 
     def _build_uv_dock(self) -> None:
         dock = QDockWidget("UV Layout & Analysis", self)
@@ -101,6 +129,11 @@ class MainWindow(QMainWindow):
         open_tex_act.triggered.connect(self._on_open_texture)
         file_menu.addAction(open_tex_act)
         toolbar.addAction(open_tex_act)
+
+        export_act = QAction("Export SL Package...", self)
+        export_act.triggered.connect(self._on_export_sl)
+        file_menu.addAction(export_act)
+        toolbar.addAction(export_act)
 
         toolbar.addSeparator()
 
@@ -167,6 +200,7 @@ class MainWindow(QMainWindow):
 
     def load_obj_file(self, path: str | Path) -> None:
         """Load an OBJ file into the core Mesh/UV engines and update 3D + UV previews."""
+        self._obj_path = Path(path)
         raw_mesh = load_obj(path)
         mesh = extract_group(raw_mesh, "body") if "body" in raw_mesh.group_names else raw_mesh
         self._mesh = mesh
@@ -222,10 +256,83 @@ class MainWindow(QMainWindow):
 
     def load_texture_file(self, path: str | Path) -> None:
         """Load an image texture and bind it to the 3D viewport."""
+        self._tex_path = Path(path)
         tex = load_texture(path)
         self._texture = tex
         self.viewport.set_texture(tex)
         self.statusBar().showMessage(f"Loaded texture {Path(path).name} ({tex.width}x{tex.height})")
+
+    def export_sl_package(self, output_dir: str | Path) -> List[Path]:
+        """Export rigged Collada .dae meshes and (if texture loaded) 6 SL skin PNGs."""
+        if self._mesh is None:
+            raise Human2SLError("Load a MakeHuman/OBJ model before exporting.")
+
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        exported: List[Path] = []
+        sl_ref = resolve_sl_ref_dir()
+
+        if self._split is None:
+            self._split = split_head_and_body(self._mesh)
+
+        _, tf = normalize_avatar_orientation(
+            self._mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+        )
+        head_sl = apply_transform_to_mesh(self._split.head_mesh, tf)
+        body_sl = apply_transform_to_mesh(self._split.body_mesh, tf)
+
+        head_tex = self._texture
+        body_tex = self._texture
+        if self._obj_path is not None and self._tex_path is not None and (sl_ref / "head" / "avatar_head.llm").is_file():
+            skin_set = run_full_avatar_skin_pipeline(
+                self._obj_path, self._tex_path, sl_ref_dir=sl_ref
+            )
+            manifest = skin_set.save_project(out / "skins")
+            exported.append(manifest)
+            head_tex = skin_set.regions["head"].texture_1024_final
+            body_tex = skin_set.regions["upper"].texture_1024_final
+
+        for part_name, part_mesh, part_tex in [
+            ("avatar_head", head_sl, head_tex),
+            ("avatar_body", body_sl, body_tex),
+        ]:
+            weights = (
+                compute_bento_weights(part_mesh, self._sl_skeleton, mapped_only=False)
+                if self._sl_skeleton is not None
+                else None
+            )
+            pkg = SLExportPackage(
+                mesh=part_mesh,
+                diffuse_texture=part_tex,
+                skeleton=self._sl_skeleton,
+                weights=weights,
+                output_dir=out,
+                asset_name=part_name,
+            )
+            dae = export_sl_collada(pkg)
+            validate_collada_dae(dae)
+            exported.append(dae)
+
+        self.statusBar().showMessage(f"Exported {len(exported)} SL assets to {out}")
+        return exported
+
+    def _on_export_sl(self) -> None:
+        if self._mesh is None:
+            QMessageBox.warning(self, "No Model", "Please load a MakeHuman OBJ model first.")
+            return
+        out_dir = QFileDialog.getExistingDirectory(self, "Select Second Life Export Directory")
+        if not out_dir:
+            return
+        try:
+            files = self.export_sl_package(out_dir)
+            QMessageBox.information(
+                self,
+                "Export Complete",
+                "Exported Second Life assets:\n" + "\n".join(str(p) for p in files),
+            )
+        except Human2SLError as exc:
+            logger.exception("SL Export failed")
+            QMessageBox.critical(self, "Export Error", str(exc))
 
     def _on_open_obj(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
