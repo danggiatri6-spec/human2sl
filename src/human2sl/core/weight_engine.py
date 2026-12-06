@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 
 from human2sl.core.models import MeshData, WeightData
 from human2sl.core.skeleton_engine import BentoSkeleton
+from human2sl.core.skeleton_mapping import SkeletonMappingResult
 from human2sl.logging_config import ValidationError
 from human2sl.specs.sl_spec import SL_MAX_BONE_INFLUENCES
 
@@ -102,3 +103,26 @@ def validate_weights_for_sl(weights: WeightData) -> None:
     sums = weights.vertex_bone_weights.sum(axis=1)
     if not np.allclose(sums, 1.0, atol=1e-3):
         raise ValidationError("Vertex weights are not normalized to 1.0.")
+
+
+def compute_mapped_bento_weights(
+    mesh: MeshData,
+    mapping: SkeletonMappingResult,
+    max_influences: int = SL_MAX_BONE_INFLUENCES,
+) -> WeightData:
+    """Compute target-space SL Bento weights using only successfully mapped bones.
+
+    The input mesh must already be in SL coordinates and normalized to the SL
+    target pose. This routine does not deform source geometry or transfer
+    MakeHuman's original per-vertex weights.
+    """
+    if mapping.mapped_count <= 0:
+        raise ValidationError("Cannot compute mapped Bento weights: mapping has no mapped bones.")
+    if mapping.unmapped_count + mapping.mapped_count != mapping.sl_skeleton.bone_count:
+        raise ValidationError("Skeleton mapping counts do not match target skeleton bone count.")
+    return compute_bento_weights(
+        mesh,
+        mapping.sl_skeleton,
+        max_influences=max_influences,
+        mapped_only=True,
+    )
