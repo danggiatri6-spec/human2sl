@@ -41,6 +41,7 @@ def test_depth_first_render_order_and_ancestor_insertion():
 
 def test_consecutive_child_skin_joints_share_parent_render_entry():
     rig = _rig()
+    rig.bones["torso"].children.remove("hipR")
     rig.bones["hipL"].children.append("hipR")
     rig.bones["hipR"].parent = "hipL"
     palette = build_viewer_joint_palette(rig, ["hipL", "hipR"])
