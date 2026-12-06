@@ -22,6 +22,7 @@ def build_viewer_bind_space_audit(mesh: MeshData, skeleton: BentoSkeleton) -> di
         raise ValidationError("Viewer bind-space audit requires an SL_Z_UP skeleton.")
     skeleton.validate_hierarchy()
     skeleton.recompute_global_transforms()
+    raw_positions = np.asarray(mesh.positions, dtype=np.float64)
     positions = np.asarray(transform_llm_mesh_positions(mesh), dtype=np.float64)
     if positions.size == 0 or not np.all(np.isfinite(positions)):
         raise ValidationError("Target mesh must contain finite vertex positions.")
@@ -47,7 +48,8 @@ def build_viewer_bind_space_audit(mesh: MeshData, skeleton: BentoSkeleton) -> di
             "end_is_used_as_skinning_segment": False,
         }
 
-    mesh_min, mesh_max = positions.min(axis=0), positions.max(axis=0)
+    mesh_min, mesh_max = raw_positions.min(axis=0), raw_positions.max(axis=0)
+    node_min, node_max = positions.min(axis=0), positions.max(axis=0)
     origins = np.asarray([entry["joint_world_origin"] for entry in bones.values()])
     return {
         "schema_version": 1,
@@ -56,6 +58,10 @@ def build_viewer_bind_space_audit(mesh: MeshData, skeleton: BentoSkeleton) -> di
             "bounds_min": mesh_min.tolist(), "bounds_max": mesh_max.tolist(),
             "center": ((mesh_min + mesh_max) * 0.5).tolist(),
             "extent": (mesh_max - mesh_min).tolist(),
+            "mesh_node_bounds_after_object_transform": {
+                "bounds_min": node_min.tolist(), "bounds_max": node_max.tolist(),
+                "extent": (node_max - node_min).tolist(),
+            },
             "object_transform": np.asarray(mesh.object_transform, dtype=np.float64).tolist(),
             "legacy_packed_weight_count": int(mesh.legacy_skin_weights.size) if mesh.legacy_skin_weights is not None else 0,
             "skin_joint_names": list(mesh.skin_joint_names),
@@ -76,6 +82,7 @@ def build_viewer_bind_space_audit(mesh: MeshData, skeleton: BentoSkeleton) -> di
             "viewer_skin_offset_source": "avatar_skeleton.xml pivot",
             "viewer_end_semantics": "diagnostic/display endpoint only",
             "distance_gate_status": "not_calibrated",
+            "mesh_transform_frame_status": "mesh_node_transform_not_reconciled_with_skeleton_world",
             "warning": "Do not use XML end vectors as skinning influence segments. "
                        "Cumulative skin offsets are metadata, not world positions.",
         },
