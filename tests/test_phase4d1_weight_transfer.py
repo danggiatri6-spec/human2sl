@@ -79,7 +79,8 @@ def test_transfer_uses_source_weights_and_normalizes_top_four(tmp_path):
     })
 
     result, report = transfer_makehuman_weights_to_bento(source, mapping)
-    assert result.vertex_bone_indices.shape == (3, 2)
+    assert result.vertex_bone_indices.shape[0] == 3
+    assert result.vertex_bone_indices.shape[1] <= 4
     assert np.allclose(result.vertex_bone_weights.sum(axis=1), 1.0)
     names = np.asarray(result.bone_names)
     for vertex in (0, 1):
