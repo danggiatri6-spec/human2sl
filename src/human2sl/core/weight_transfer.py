@@ -73,6 +73,10 @@ def load_makehuman_weights(path: str | Path, vertex_count: int) -> MakeHumanWeig
             if isinstance(idx_raw, bool) or not isinstance(idx_raw, int):
                 raise ValidationError(f"Weight group '{name}' has a non-integer vertex index.")
             idx = int(idx_raw)
+            if isinstance(value_raw, bool):
+                raise ValidationError(
+                    f"Weight group '{name}' has a boolean weight value."
+                )
             try:
                 value = float(value_raw)
             except (TypeError, ValueError) as exc:
