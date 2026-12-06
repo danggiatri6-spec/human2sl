@@ -211,7 +211,7 @@ def export_sl_collada(package: SLExportPackage) -> Path:
         try:
             weights, _joint_index_remap = compact_weight_palette(weights, max_joints=110)
         except Exception as exc:
-            raise ExportError(f\"Cannot build Second Life mesh joint palette: {exc}\") from exc
+            raise ExportError(f"Cannot build Second Life mesh joint palette: {exc}") from exc
         lib_ctrl = ET.SubElement(root, "library_controllers")
         ctrl = ET.SubElement(lib_ctrl, "controller", id=ctrl_id, name=ctrl_id)
         skin = ET.SubElement(ctrl, "skin", source=f"#{geom_id}")
