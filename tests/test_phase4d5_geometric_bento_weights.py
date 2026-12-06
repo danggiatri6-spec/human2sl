@@ -146,7 +146,6 @@ def test_real_makehuman_head_fanout_is_resolved_against_official_bento_segments(
     from human2sl.core.coordinate_engine import (
         CoordinateSystem,
         apply_transform_to_mesh,
-        convert_skeleton_coordinate_system,
         normalize_avatar_orientation,
     )
     from human2sl.core.geometric_bento_weights import (
@@ -155,6 +154,7 @@ def test_real_makehuman_head_fanout_is_resolved_against_official_bento_segments(
     from human2sl.core.mesh_engine import load_obj
     from human2sl.core.pose_normalization import normalize_pose_to_sl
     from human2sl.core.skeleton_engine import (
+        convert_skeleton_coordinate_system,
         load_makehuman_skeleton,
         load_sl_bento_skeleton,
     )
