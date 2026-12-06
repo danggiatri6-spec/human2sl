@@ -28,7 +28,7 @@ mean the custom joint-position upload feature is enabled.
   - `scene_joint_mapping_complete`: every scene joint has the expected
     transform node structure;
   - `joint_position_name_gate_passed`: all 19 names needed by the Viewer custom
-    joint-position scene-skeleton gate are present in the skin JOINT list. This does not
+    joint-position scene-skeleton gate are present in the scene skeleton. This does not
     validate the alternate bind matrices or certify the custom upload path.
 
 The project currently targets standard skin weights. A false
