@@ -14,9 +14,9 @@ The aggregate gate requires:
 - explicit `viewer_import_verified: false` to prevent a static file audit
   from being mistaken for an actual Viewer import.
 
-The separate custom 19-joint scene-rig gate is also asserted against the pinned
-region behavior: Upper passes; Head and Lower do not. That does not invalidate
-their legacy standard-skin readiness.
+The separate custom 19-joint scene-rig gate is asserted against the full scene
+skeleton. All three regions pass because each DAE contains all 133 Bento scene
+joints; compact skin palettes do not need to reference every custom joint.
 
 This aggregate artifact is generated only in CI, where the shared diagnostics
 directory contains all three parameterized integration-test outputs.
