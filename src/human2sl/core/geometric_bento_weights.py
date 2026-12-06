@@ -202,9 +202,9 @@ def transfer_projected_weights_to_bento_geometrically(
                     accepted_weights * accepted_probs[:, column],
                 )
 
-        ambiguous_indices = indices[ambiguous_mask]
-        if ambiguous_indices.size:
-            unresolved[source_name] = ambiguous_indices.astype(np.int32)
+        rejected_indices = indices[ambiguous_mask | out_mask]
+        if rejected_indices.size:
+            unresolved[source_name] = rejected_indices.astype(np.int32)
         resolved_count = int(np.count_nonzero(accepted))
         ambiguous_count = int(np.count_nonzero(ambiguous_mask))
         out_count = int(np.count_nonzero(out_mask))
@@ -226,8 +226,9 @@ def transfer_projected_weights_to_bento_geometrically(
     if strict and unresolved:
         details = {name: values[:12].tolist() for name, values in unresolved.items()}
         raise ValidationError(
-            "Geometric Bento fanout remains ambiguous; refusing guessed weights. "
-            f"Ambiguous target vertex samples by source group: {details}"
+            "Geometric Bento fanout has ambiguous or out-of-range vertices; "
+            "refusing guessed weights. Rejected target vertex samples by source group: "
+            f"{details}"
         )
 
     row_sums = dense.sum(axis=1)
