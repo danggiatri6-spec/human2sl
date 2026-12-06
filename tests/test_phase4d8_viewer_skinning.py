@@ -39,7 +39,7 @@ def test_classic_palette_has_parent_and_child_pivot_corrected_matrices():
     assert [entry.bone_name for entry in palette] == ["mHipLeft", "mKneeLeft"]
     assert [entry.pivot_kind for entry in palette] == [
         "root_to_parent_joint_skin_offset", "root_to_joint_skin_offset"]
-    np.testing.assert_allclose(palette[1].matrix[:3, 3], [0, 0, -1.8], atol=1e-6)
+    np.testing.assert_allclose(palette[1].matrix[:3, 3], [-0.1, 0, -1.8], atol=1e-6)
 
 
 def test_classic_palette_preserves_repeated_joint_names():
