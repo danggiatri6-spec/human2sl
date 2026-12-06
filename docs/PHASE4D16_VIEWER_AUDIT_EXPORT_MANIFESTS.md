@@ -36,3 +36,21 @@ The previous per-region "missing custom joints" interpretation was incorrect
 because it checked the compact skin JOINT array. The code and aggregate CI gate
 now use scene JOINT nodes instead.
 
+## Corrected measured real-asset results (CI artifact 15997245676)
+
+| Region | Scene joints | Skin joints | Legacy 11-name gate | Custom 19-joint scene gate | Max bind identity error | Max weight-sum error |
+|---|---:|---:|---|---|---:|---:|
+| Head | 133 | 22 | Pass | Pass | 4.44e-16 | 1.00e-6 |
+| Upper | 133 | 55 | Pass | Pass | 4.44e-16 | 1.00e-6 |
+| Lower | 133 | 14 | Pass | Pass | 2.22e-16 | 1.00e-6 |
+
+All three pass both the standard legacy skin-rig name gate and the separate
+custom joint-position scene-rig name gate. The latter checks the complete
+scene skeleton, not the compact skin palette. Every region contains the full
+133-joint Bento scene; its skin controller uses only 14–55 relevant joints.
+
+The prior table incorrectly evaluated the custom gate against the compact
+skin JOINT array. The code, manifests and aggregate acceptance test now
+correctly evaluate it against the scene JOINT nodes.
+
+CI run #47671839755: **128 passed, 13 skipped, 6 warnings**.
