@@ -73,7 +73,12 @@ def load_makehuman_weights(path: str | Path, vertex_count: int) -> MakeHumanWeig
             if isinstance(idx_raw, bool) or not isinstance(idx_raw, int):
                 raise ValidationError(f"Weight group '{name}' has a non-integer vertex index.")
             idx = int(idx_raw)
-            value = float(value_raw)
+            try:
+                value = float(value_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(
+                    f"Weight group '{name}' has a non-numeric weight value."
+                ) from exc
             if idx < 0 or idx >= vertex_count:
                 raise ValidationError(f"Weight group '{name}' vertex index {idx} is outside [0, {vertex_count - 1}].")
             if not np.isfinite(value) or value < 0.0 or value > 1.0:
@@ -138,6 +143,17 @@ def transfer_makehuman_weights_to_bento(
     }
     if invalid_overrides:
         raise ValidationError(f"Invalid source-to-target override(s): {invalid_overrides}")
+    unrelated_overrides = {
+        source_name: target_name
+        for source_name, target_name in overrides.items()
+        if source_name in target_sources
+        and target_name not in set(target_sources[source_name])
+    }
+    if unrelated_overrides:
+        raise ValidationError(
+            "Source-to-target override(s) must select one of the mapping's declared "
+            f"targets: {unrelated_overrides}"
+        )
     if ambiguous:
         raise ValidationError(
             "Ambiguous MakeHuman source-bone reuse must be resolved explicitly; "
@@ -158,7 +174,6 @@ def transfer_makehuman_weights_to_bento(
         np.add.at(source_sum, indices, values.astype(np.float64))
 
     source_weighted_vertices = int(np.count_nonzero(source_sum > 1e-12))
-    source_sum_error = 0.0
     mapped_names = sorted(set(source_to_target.values()))
     if root_bone not in mapped_names:
         mapped_names.append(root_bone)
@@ -211,6 +226,9 @@ def transfer_makehuman_weights_to_bento(
         vertex_bone_indices=top_idx.astype(np.int32),
         vertex_bone_weights=top_values.astype(np.float32),
     )
+    source_sum_error = float(
+        np.max(np.abs(top_values.sum(axis=1) - 1.0))
+    ) if top_values.shape[0] else 0.0
     report = WeightTransferReport(
         source_group_count=len(source.groups),
         source_assignment_count=assignment_count,
