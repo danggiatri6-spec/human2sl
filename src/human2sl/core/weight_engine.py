@@ -11,7 +11,7 @@ from human2sl.core.models import MeshData, WeightData
 from human2sl.core.skeleton_engine import BentoSkeleton
 from human2sl.core.skeleton_mapping import SkeletonMappingResult
 from human2sl.logging_config import ValidationError
-from human2sl.specs.sl_spec import SL_MAX_BONE_INFLUENCES
+from human2sl.specs.sl_spec import SL_MAX_BONE_INFLUENCES, SL_MAX_JOINTS_PER_MESH_OBJECT
 
 
 def normalize_weights(weights: WeightData) -> WeightData:
@@ -131,7 +131,7 @@ def compute_mapped_bento_weights(
 
 def compact_weight_palette(
     weights: WeightData,
-    max_joints: int = 110,
+    max_joints: int = SL_MAX_JOINTS_PER_MESH_OBJECT,
 ) -> tuple[WeightData, Dict[int, int]]:
     """Compact a mesh's joint palette to bones with at least one positive weight.
 
