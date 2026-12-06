@@ -83,6 +83,20 @@ def _basis_matrix(src: CoordinateSystem, dst: CoordinateSystem) -> Tuple[NDArray
     raise ValidationError(f"Unsupported coordinate conversion: {src} -> {dst}")
 
 
+
+def _conjugate_object_transform(
+    object_transform: NDArray[np.float32], transform: Transform3D
+) -> NDArray[np.float32]:
+    """Express a mesh-local object transform in the converted coordinate basis."""
+    conversion = np.eye(4, dtype=np.float64)
+    conversion[:3, :3] = float(transform.scale) * np.asarray(transform.rotation, dtype=np.float64)
+    conversion[:3, 3] = np.asarray(transform.translation, dtype=np.float64)
+    try:
+        converted = conversion @ np.asarray(object_transform, dtype=np.float64) @ np.linalg.inv(conversion)
+    except np.linalg.LinAlgError as exc:
+        raise ValidationError("Cannot convert mesh object transform through a singular basis.") from exc
+    return converted.astype(np.float32)
+
 def apply_transform_to_mesh(mesh: MeshData, transform: Transform3D, suffix: str = "") -> MeshData:
     """Return a new MeshData with positions and normals transformed (original mesh untouched)."""
     new_pos = transform.apply(mesh.positions)
@@ -111,6 +125,13 @@ def apply_transform_to_mesh(mesh: MeshData, transform: Transform3D, suffix: str 
         source_uv_indices=(
             mesh.source_uv_indices.copy() if mesh.source_uv_indices is not None else None
         ),
+        object_transform=(
+            _conjugate_object_transform(mesh.object_transform, transform)
+        ),
+        legacy_skin_weights=(
+            mesh.legacy_skin_weights.copy() if mesh.legacy_skin_weights is not None else None
+        ),
+        skin_joint_names=list(mesh.skin_joint_names),
     )
 
 

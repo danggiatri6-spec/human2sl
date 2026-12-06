@@ -47,6 +47,9 @@ class MeshData:
     face_material_indices: Optional[NDArray[np.int32]] = None
     source_vertex_indices: Optional[NDArray[np.int32]] = None
     source_uv_indices: Optional[NDArray[np.int32]] = None
+    object_transform: NDArray[np.float32] = field(default_factory=lambda: np.eye(4, dtype=np.float32))
+    legacy_skin_weights: Optional[NDArray[np.float32]] = None
+    skin_joint_names: List[str] = field(default_factory=list)
 
     @property
     def vertex_count(self) -> int:
@@ -73,6 +76,10 @@ class MeshData:
 
     def validate(self) -> None:
         """Validate array shapes and index bounds."""
+        if self.object_transform.shape != (4, 4) or not np.all(np.isfinite(self.object_transform)):
+            raise ValidationError("object_transform must be a finite 4x4 matrix")
+        if self.legacy_skin_weights is not None and self.legacy_skin_weights.shape != (self.vertex_count,):
+            raise ValidationError("legacy_skin_weights must contain one packed value per vertex")
         if self.positions.ndim != 2 or self.positions.shape[1] != 3:
             raise ValidationError(f"positions must have shape (V, 3), got {self.positions.shape}")
         if self.face_vertex_indices.ndim != 2 or self.face_vertex_indices.shape[1] != 3:
