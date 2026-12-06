@@ -141,6 +141,8 @@ class SurfaceCorrespondenceEngine:
         source_mesh: MeshData,
         target_mesh: MeshData,
         region: str,
+        enforce_lr_symmetry: bool = False,
+        lr_threshold_m: float = 0.03,
     ) -> SurfaceCorrespondence:
         """Project each target_mesh face onto source_mesh using exact triangle projection."""
         source_mesh.validate()
@@ -167,8 +169,14 @@ class SurfaceCorrespondenceEngine:
             t_pt = tgt_c[t_idx]
             t_norm = tgt_n[t_idx]
 
-            # Filter candidates by normal orientation first
-            valid_dir = np.where(dots[t_idx] >= min_dot)[0]
+            # Filter candidates by normal orientation (and optional L/R limb symmetry)
+            dir_mask = dots[t_idx] >= min_dot
+            if enforce_lr_symmetry:
+                if t_pt[1] > lr_threshold_m:
+                    dir_mask &= src_c[:, 1] >= -0.01
+                elif t_pt[1] < -lr_threshold_m:
+                    dir_mask &= src_c[:, 1] <= 0.01
+            valid_dir = np.where(dir_mask)[0]
             if valid_dir.size == 0:
                 best_any = int(np.argmin(dists[t_idx]))
                 ang = float(np.degrees(np.arccos(np.clip(dots[t_idx, best_any], -1.0, 1.0))))

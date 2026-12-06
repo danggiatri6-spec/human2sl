@@ -210,3 +210,24 @@ def recombine_head_and_body(split: HeadBodySplitResult) -> MeshData:
     )
     combined.validate()
     return combined
+
+
+def split_body_upper_lower(body_mesh: MeshData, waist_ratio: float = 0.62) -> Tuple[MeshData, MeshData]:
+    """Partition an SL_Z_UP body mesh into (upper_mesh, lower_mesh) around the waist Z plane."""
+    body_mesh.validate()
+    bmin, bmax = body_mesh.bounding_box()
+    z_span = float(bmax[2] - bmin[2])
+    if z_span <= 1e-6:
+        raise ValidationError("Body mesh has zero Z height for upper/lower split.")
+
+    # Waist is ~62% of body height (from feet Z=0 to neck Z~1.43, waist ~0.89-0.95)
+    waist_z = float(bmin[2] + waist_ratio * z_span)
+    tri_cz = body_mesh.positions[body_mesh.face_vertex_indices].mean(axis=1)[:, 2]
+    upper_mask = tri_cz >= waist_z
+    lower_mask = ~upper_mask
+    if not np.any(upper_mask) or not np.any(lower_mask):
+        raise ValidationError("Failed to partition body mesh into upper and lower regions.")
+
+    upper_mesh = extract_submesh_by_faces(body_mesh, upper_mask, name=f"{body_mesh.name}_upper")
+    lower_mesh = extract_submesh_by_faces(body_mesh, lower_mask, name=f"{body_mesh.name}_lower")
+    return upper_mesh, lower_mesh

@@ -239,37 +239,60 @@ def extract_geometric_landmarks(
         _add("waist_center", waist_band.mean(axis=0) if len(waist_band) else pos[int(np.argmin(pos[:, 2]))], 0.90)
         chest_band = pos[(pos[:, 2] >= bmin[2] + 0.55 * dz) & (pos[:, 2] <= bmin[2] + 0.72 * dz) & (np.abs(pos[:, 1]) <= 0.15 * dy)]
         if len(chest_band):
-            _add("chest_center", chest_band.mean(axis=0), 0.75)
+            _add("chest_center", chest_band[int(np.argmax(chest_band[:, 0]))], 0.85)
+            _add("back_center", chest_band[int(np.argmin(chest_band[:, 0]))], 0.85)
 
-        _add("left_wrist", pos[int(np.argmax(pos[:, 1]))], 0.85)
-        _add("right_wrist", pos[int(np.argmin(pos[:, 1]))], 0.85)
+        l_wrist = pos[int(np.argmax(pos[:, 1]))]
+        r_wrist = pos[int(np.argmin(pos[:, 1]))]
+        _add("left_wrist", l_wrist, 0.90)
+        _add("right_wrist", r_wrist, 0.90)
 
-        # Shoulder pivots estimated at ~80% upper-body height, +/- 18% of torso width
         sh_z = bmin[2] + 0.80 * dz
-        sh_band = pos[(np.abs(pos[:, 2] - sh_z) <= 0.06 * dz) & (np.abs(pos[:, 1]) <= 0.25 * dy)]
+        sh_band = pos[(np.abs(pos[:, 2] - sh_z) <= 0.08 * dz) & (np.abs(pos[:, 1]) <= 0.22 * dy)]
         if len(sh_band) >= 4:
-            _add("left_shoulder", np.array([sh_band[:, 0].mean(), sh_band[:, 1].max() * 0.85, sh_z], dtype=np.float32), 0.70)
-            _add("right_shoulder", np.array([sh_band[:, 0].mean(), sh_band[:, 1].min() * 0.85, sh_z], dtype=np.float32), 0.70)
-
-        lset.unreliable_landmarks.extend(["left_armpit", "right_armpit", "left_elbow", "right_elbow"])
+            l_sh = np.array([sh_band[:, 0].mean(), sh_band[:, 1].max() * 0.85, sh_z], dtype=np.float32)
+            r_sh = np.array([sh_band[:, 0].mean(), sh_band[:, 1].min() * 0.85, sh_z], dtype=np.float32)
+            _add("left_shoulder", l_sh, 0.80)
+            _add("right_shoulder", r_sh, 0.80)
+            _add("left_elbow", 0.5 * (l_sh + l_wrist), 0.70)
+            _add("right_elbow", 0.5 * (r_sh + r_wrist), 0.70)
+            _add("left_armpit", np.array([l_sh[0], l_sh[1] * 0.85, sh_z - 0.12 * dz], dtype=np.float32), 0.70)
+            _add("right_armpit", np.array([r_sh[0], r_sh[1] * 0.85, sh_z - 0.12 * dz], dtype=np.float32), 0.70)
+        else:
+            lset.unreliable_landmarks.extend(["left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_armpit", "right_armpit"])
         return lset
 
     if region == "lower":
         waist_band = pos[pos[:, 2] >= bmax[2] - 0.06 * dz]
         _add("waist", waist_band.mean(axis=0) if len(waist_band) else pos[int(np.argmax(pos[:, 2]))], 0.90)
+        if len(waist_band) >= 4:
+            _add("waist_front", waist_band[int(np.argmax(waist_band[:, 0]))], 0.85)
+            _add("waist_back", waist_band[int(np.argmin(waist_band[:, 0]))], 0.85)
 
-        l_foot = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] > 0)]
-        r_foot = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] < 0)]
-        if len(l_foot):
-            _add("left_foot", l_foot.mean(axis=0), 0.85)
-        if len(r_foot):
-            _add("right_foot", r_foot.mean(axis=0), 0.85)
+        l_foot_pts = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] > 0)]
+        r_foot_pts = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] < 0)]
+        l_foot = l_foot_pts.mean(axis=0) if len(l_foot_pts) else pos[int(np.argmin(pos[:, 2]))]
+        r_foot = r_foot_pts.mean(axis=0) if len(r_foot_pts) else pos[int(np.argmin(pos[:, 2]))]
+        _add("left_foot", l_foot, 0.85)
+        _add("right_foot", r_foot, 0.85)
 
         hip_z = bmin[2] + 0.85 * dz
-        _add("left_hip", np.array([0.0, 0.25 * dy, hip_z], dtype=np.float32), 0.70)
-        _add("right_hip", np.array([0.0, -0.25 * dy, hip_z], dtype=np.float32), 0.70)
+        l_hip = np.array([0.0, 0.25 * dy, hip_z], dtype=np.float32)
+        r_hip = np.array([0.0, -0.25 * dy, hip_z], dtype=np.float32)
+        _add("left_hip", l_hip, 0.75)
+        _add("right_hip", r_hip, 0.75)
 
-        lset.unreliable_landmarks.extend(["left_knee", "right_knee", "left_ankle", "right_ankle"])
+        for side, sign in (("left", 1.0), ("right", -1.0)):
+            knee_band = pos[(np.abs(pos[:, 2] - (bmin[2] + 0.45 * dz)) <= 0.05 * dz) & (pos[:, 1] * sign > 0.01)]
+            if len(knee_band):
+                _add(f"{side}_knee", knee_band.mean(axis=0), 0.75)
+            else:
+                lset.unreliable_landmarks.append(f"{side}_knee")
+            ank_band = pos[(np.abs(pos[:, 2] - (bmin[2] + 0.10 * dz)) <= 0.04 * dz) & (pos[:, 1] * sign > 0.01)]
+            if len(ank_band):
+                _add(f"{side}_ankle", ank_band.mean(axis=0), 0.75)
+            else:
+                lset.unreliable_landmarks.append(f"{side}_ankle")
         return lset
 
     raise ValidationError(f"Unsupported landmark region: '{region}'")
