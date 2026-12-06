@@ -14,7 +14,7 @@ from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_s
 from human2sl.core.texture_engine import save_texture
 from human2sl.core.weight_engine import compact_weight_palette, validate_weights_for_sl
 from human2sl.logging_config import ExportError
-from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT, SL_SUPPORTED_TEXTURE_SIZES
+from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT, SL_SUPPORTED_TEXTURE_SIZES, SL_VIEWER_LEGACY_REQUIRED_JOINTS
 
 COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
 
@@ -209,9 +209,19 @@ def export_sl_collada(package: SLExportPackage) -> Path:
         skel: BentoSkeleton = package.skeleton  # type: ignore[assignment]
         weights: WeightData = package.weights  # type: ignore[assignment]
         try:
-            weights, _joint_index_remap = compact_weight_palette(weights, max_joints=SL_MAX_JOINTS_PER_MESH_OBJECT)
+            weights, _joint_index_remap = compact_weight_palette(
+                weights,
+                max_joints=SL_MAX_JOINTS_PER_MESH_OBJECT,
+                required_bone_names=SL_VIEWER_LEGACY_REQUIRED_JOINTS,
+            )
         except Exception as exc:
             raise ExportError(f"Cannot build Second Life mesh joint palette: {exc}") from exc
+        missing_required = sorted(set(weights.bone_names) - set(skel.bones))
+        if missing_required:
+            raise ExportError(
+                "Required skin joints are absent from the exported skeleton: "
+                + ", ".join(missing_required[:12])
+            )
         lib_ctrl = ET.SubElement(root, "library_controllers")
         ctrl = ET.SubElement(lib_ctrl, "controller", id=ctrl_id, name=ctrl_id)
         skin = ET.SubElement(ctrl, "skin", source=f"#{geom_id}")
