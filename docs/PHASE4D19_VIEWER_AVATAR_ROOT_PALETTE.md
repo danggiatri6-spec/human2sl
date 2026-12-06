@@ -34,3 +34,22 @@ Source evidence:
 This is a source-aligned CPU simulation of the Viewer render-data and pivot
 layout, including its extra avatar root. It does not execute the Viewer GPU
 shader, upload the DAE in the Viewer UI, or validate in-world deformation.
+
+
+## Real-region validation
+
+CI run `47672344360` completed with **129 passed, 13 skipped, 6 warnings**.
+The real Head/Upper/Lower exports were passed through the Viewer palette
+builder using their actual skin JOINT arrays:
+
+| Region | Skin joints | Viewer render entries | Pivot slots |
+|---|---:|---:|---:|
+| Head | 22 | 35 | 35 |
+| Upper | 55 | 95 | 95 |
+| Lower | 14 | 22 | 22 |
+
+All three include the synthetic `__viewer_avatar_root__` render entry and
+have exact render-entry/pivot-slot count parity. The tests also use a
+non-zero pelvis root pivot to ensure the child pivot is not silently treated
+as zero. The exported manifests explicitly retain
+`viewer_import_verified: false`.
