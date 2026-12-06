@@ -46,3 +46,34 @@ def test_audit_rejects_non_sl_skeleton():
     skeleton.coordinate_system = CoordinateSystem.MAKEHUMAN_Y_UP
     with pytest.raises(ValidationError, match="SL_Z_UP"):
         build_viewer_bind_space_audit(mesh, skeleton)
+
+
+@pytest.mark.parametrize(
+    ("region", "target_path"),
+    [
+        ("head", "assets/reference/sl_avatar/head/avatar_head.llm"),
+        ("upper", "assets/reference/sl_avatar/upper/avatar_upper_body.llm"),
+        ("lower", "assets/reference/sl_avatar/lower/avatar_lower_body.llm"),
+    ],
+)
+def test_real_sl_region_viewer_bind_space_audit(region, target_path, tmp_path):
+    from pathlib import Path
+    import json
+    import os
+    from human2sl.core.skeleton_engine import load_sl_bento_skeleton
+    from human2sl.io.llm_loader import load_llm
+
+    root = Path(__file__).resolve().parents[1]
+    mesh = load_llm(root / target_path)
+    skeleton = load_sl_bento_skeleton(root / "assets/reference/sl_avatar/avatar_skeleton.xml")
+    report = build_viewer_bind_space_audit(mesh, skeleton)
+    output_dir = Path(os.environ.get("HUMAN2SL_DIAGNOSTICS_DIR", str(tmp_path)))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{region}-viewer-bind-space.json"
+    output_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+
+    assert report["mesh"]["vertex_count"] == mesh.vertex_count
+    assert report["skeleton"]["bone_count"] == 133
+    assert report["interpretation"]["viewer_skin_offset_source"] == "avatar_skeleton.xml pivot"
+    assert all(not bone["end_is_used_as_skinning_segment"] for bone in report["bones"].values())
+    assert output_path.is_file()
