@@ -141,3 +141,10 @@ def test_transfer_rejects_override_to_unrelated_existing_bone(tmp_path):
         transfer_makehuman_weights_to_bento(
             source, mapping, source_to_target_overrides={"spine01": "mPelvis"}
         )
+
+
+def test_parser_rejects_boolean_weight(tmp_path):
+    path = tmp_path / "bad-bool.mhw"
+    path.write_text(json.dumps({"weights": {"bone": [[0, True]]}}), encoding="utf-8")
+    with pytest.raises(ValidationError, match="boolean"):
+        load_makehuman_weights(path, vertex_count=1)
