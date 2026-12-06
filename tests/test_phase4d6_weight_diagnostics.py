@@ -319,7 +319,7 @@ def test_real_region_export_acceptance_manifest_consistency():
         region: json.loads((collada_dir / f"{region}-export-manifest.json").read_text(encoding="utf-8"))
         for region in regions
     }
-    expected_custom_gate = {"head": False, "upper": True, "lower": False}
+    expected_custom_gate = {"head": True, "upper": True, "lower": True}
     scene_counts = {item["scene_joint_count"] for item in manifests.values()}
     assert len(scene_counts) == 1
     assert next(iter(scene_counts)) == 133
@@ -329,7 +329,8 @@ def test_real_region_export_acceptance_manifest_consistency():
         assert manifest["scene_joint_mapping_complete"] is True
         assert manifest["legacy_rig_ready"] is True
         assert manifest["legacy_required_joint_count"] == 11
-        assert manifest["joint_position_name_gate_passed"] is expected_custom_gate[region]
+        assert manifest["joint_position_scene_gate_passed"] is expected_custom_gate[region]
+        assert manifest["missing_joint_position_scene_names"] == []
         assert manifest["skin_joint_count"] <= 110
         assert manifest["skin_joint_count"] >= 11
         assert manifest["max_influences"] <= 4
