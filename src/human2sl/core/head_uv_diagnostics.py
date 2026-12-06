@@ -8,7 +8,90 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from numpy.typing import NDArray
+from enum import IntEnum
+
 from PIL import Image, ImageDraw
+
+
+class PixelSourceCategory(IntEnum):
+    """Per-pixel provenance category for diagnostic tracing."""
+
+    NATIVE_UV_BLANK = 0
+    SAMPLED_SUCCESSFULLY = 1
+    CORRESPONDENCE_INVALID = 2
+    SOURCE_TEXTURE_OUT_OF_BOUNDS = 3
+    RASTERIZATION_GAP = 4
+    PROTECTED_REGION = 5
+    PADDING_PIXEL = 6
+
+
+@dataclass(frozen=True)
+class FaceTraceRecord:
+    """Complete per-face traceability record for target mesh faces."""
+
+    target_face_id: int
+    uv_island_id: int
+    target_uv_triangle: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]
+    source_face_id: Optional[int]
+    source_vertex_ids: Optional[Tuple[int, int, int]]
+    barycentric_coordinates: Tuple[float, float, float]
+    correspondence_distance: float
+    normal_angle: float
+    mapping_status: str  # "valid" | "invalid"
+    invalid_reason: str
+
+
+def build_face_trace_records(
+    sl_mesh: MeshData,
+    source_mesh: MeshData,
+    corr: SurfaceCorrespondence,
+    face_to_island: NDArray[np.int32],
+) -> List[FaceTraceRecord]:
+    """Build per-face traceability records linking SL target faces to MakeHuman source faces."""
+    assert sl_mesh.face_uv_indices is not None
+    records: List[FaceTraceRecord] = []
+    for pr in corr.projections:
+        tf = pr.target_face_idx
+        uv_idx = sl_mesh.face_uv_indices[tf]
+        uv_tri = (
+            (float(sl_mesh.uvs[uv_idx[0], 0]), float(sl_mesh.uvs[uv_idx[0], 1])),
+            (float(sl_mesh.uvs[uv_idx[1], 0]), float(sl_mesh.uvs[uv_idx[1], 1])),
+            (float(sl_mesh.uvs[uv_idx[2], 0]), float(sl_mesh.uvs[uv_idx[2], 1])),
+        )
+        sf = pr.source_face_idx if pr.is_valid else None
+        sv = (
+            tuple(int(x) for x in source_mesh.face_vertex_indices[pr.source_face_idx])
+            if pr.is_valid
+            else None
+        )
+        records.append(
+            FaceTraceRecord(
+                target_face_id=tf,
+                uv_island_id=int(face_to_island[tf]),
+                target_uv_triangle=uv_tri,
+                source_face_id=sf,
+                source_vertex_ids=(sv[0], sv[1], sv[2]) if sv is not None else None,
+                barycentric_coordinates=pr.barycentric,
+                correspondence_distance=pr.distance,
+                normal_angle=pr.normal_angle_deg,
+                mapping_status="valid" if pr.is_valid else "invalid",
+                invalid_reason=pr.invalid_reason,
+            )
+        )
+    return records
+
+
+def summarize_face_traces_by_island(records: List[FaceTraceRecord]) -> Dict[int, Dict[str, int]]:
+    """Aggregate valid/invalid face counts per UV island."""
+    summary: Dict[int, Dict[str, int]] = {}
+    for rec in records:
+        entry = summary.setdefault(rec.uv_island_id, {"total": 0, "valid": 0, "invalid": 0})
+        entry["total"] += 1
+        if rec.mapping_status == "valid":
+            entry["valid"] += 1
+        else:
+            entry["invalid"] += 1
+    return summary
 
 from human2sl.core.models import MeshData, TextureData
 from human2sl.core.surface_correspondence import SurfaceCorrespondence

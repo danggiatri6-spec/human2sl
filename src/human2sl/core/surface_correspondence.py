@@ -107,13 +107,18 @@ def _closest_point_on_triangle(
     return pt, (float(u), float(v), float(w))
 
 
-def _face_centroids_and_normals(mesh: MeshData) -> Tuple[NDArray[np.float32], NDArray[np.float32]]:
+def _face_centroids_and_normals(mesh: MeshData, orient_outward: bool = True) -> Tuple[NDArray[np.float32], NDArray[np.float32]]:
     tris = mesh.positions[mesh.face_vertex_indices]
     centroids = tris.mean(axis=1).astype(np.float32)
     fn = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     lengths = np.linalg.norm(fn, axis=1, keepdims=True)
     safe = np.where(lengths > 1e-8, lengths, 1.0)
-    return centroids, (fn / safe).astype(np.float32)
+    unit_fn = (fn / safe).astype(np.float32)
+    if orient_outward and mesh.face_count >= 16:
+        center = centroids.mean(axis=0)
+        if float(np.sum((centroids - center) * unit_fn)) < 0.0:
+            unit_fn = -unit_fn
+    return centroids, unit_fn
 
 
 class SurfaceCorrespondenceEngine:

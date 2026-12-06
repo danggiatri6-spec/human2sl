@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Tuple
+from dataclasses import dataclass, field
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 from numpy.typing import NDArray
 
+from human2sl.core.head_uv_diagnostics import PixelSourceCategory
 from human2sl.core.models import TextureData
 from human2sl.core.uv_mapping import UVMappingData, validate_uv_mapping
 from human2sl.logging_config import ValidationError
@@ -34,6 +35,8 @@ class TextureRemapResult:
     hole_mask: NDArray[np.bool_]
     hole_visualization: TextureData
     report: TextureRemapReport
+    pixel_trace_map: Optional[NDArray[np.uint8]] = None
+    pixel_trace_summary: Optional[Dict[str, int]] = None
 
 
 def _sample_bilinear(
@@ -142,6 +145,7 @@ def remap_texture(
     island_mask: NDArray[np.int32] | None = None,
     protected_mask: NDArray[np.bool_] | None = None,
     keep_native_blank_transparent: bool = False,
+    enable_trace: bool = False,
 ) -> TextureRemapResult:
     """Remap source_texture into target UV space using triangle barycentric interpolation."""
     if target_size <= 0:
@@ -161,6 +165,7 @@ def remap_texture(
 
     accum_color = np.zeros((target_size, target_size, 4), dtype=np.float32)
     accum_weight = np.zeros((target_size, target_size), dtype=np.float32)
+    source_oob_mask = np.zeros((target_size, target_size), dtype=bool) if enable_trace else None
 
     sub_offsets = (
         [(0.5, 0.5)]
@@ -212,6 +217,13 @@ def remap_texture(
             sub_block_w = accum_weight[y0 : y1 + 1, x0 : x1 + 1]
             sub_block_c[inside] += sampled
             sub_block_w[inside] += 1.0
+            if source_oob_mask is not None:
+                oob = (u_src < 0.0) | (u_src > 1.0) | (v_src < 0.0) | (v_src > 1.0)
+                if np.any(oob):
+                    sub_oob = source_oob_mask[y0 : y1 + 1, x0 : x1 + 1]
+                    tmp = sub_oob[inside]
+                    tmp |= oob
+                    sub_oob[inside] = tmp
 
     mapped_mask = accum_weight > 0
     canvas = np.zeros((target_size, target_size, 4), dtype=np.uint8)
@@ -240,6 +252,25 @@ def remap_texture(
     hole_count = int(np.sum(hole_mask & (~filled_mask)))
     coverage = float(mapped_count / (target_size * target_size))
 
+    trace_map: Optional[NDArray[np.uint8]] = None
+    trace_summary: Optional[Dict[str, int]] = None
+    if enable_trace:
+        trace_map = np.full((target_size, target_size), int(PixelSourceCategory.NATIVE_UV_BLANK), dtype=np.uint8)
+        if island_mask is not None:
+            theo_mask = island_mask >= 0
+            trace_map[theo_mask] = int(PixelSourceCategory.CORRESPONDENCE_INVALID)
+        else:
+            trace_map[hole_mask] = int(PixelSourceCategory.RASTERIZATION_GAP)
+        trace_map[filled_mask & (~mapped_mask)] = int(PixelSourceCategory.PADDING_PIXEL)
+        trace_map[mapped_mask] = int(PixelSourceCategory.SAMPLED_SUCCESSFULLY)
+        if source_oob_mask is not None:
+            trace_map[mapped_mask & source_oob_mask] = int(PixelSourceCategory.SOURCE_TEXTURE_OUT_OF_BOUNDS)
+        if protected_mask is not None:
+            trace_map[protected_mask] = int(PixelSourceCategory.PROTECTED_REGION)
+        trace_summary = {
+            cat.name.lower(): int(np.sum(trace_map == int(cat))) for cat in PixelSourceCategory
+        }
+
     return TextureRemapResult(
         remapped_texture=TextureData(
             pixels=padded_canvas,
@@ -258,4 +289,6 @@ def remap_texture(
             hole_pixel_count=hole_count,
             coverage_ratio=coverage,
         ),
+        pixel_trace_map=trace_map,
+        pixel_trace_summary=trace_summary,
     )
