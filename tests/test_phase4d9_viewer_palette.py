@@ -10,8 +10,7 @@ from human2sl.logging_config import ValidationError
 def _bone(name, parent, children, pos, pivot, support="base", rot=(0, 0, 0)):
     return BentoBone(
         name=name, parent=parent, children=children, bind_position=pos,
-        pivot=pivot, support=support,
-        local_transform=_make_mat4(pos, rot),
+        pivot=pivot, support=support, local_transform=_make_mat4(pos, rot),
     )
 
 
@@ -25,8 +24,8 @@ def _rig():
         _bone("hipL", "torso", [], (.1, .1, -.1), (.1, .1, -.1)),
         _bone("hipR", "torso", [], (-.1, -.1, -.1), (-.1, -.1, -.1)),
     ]
-    bones = {b.name: b for b in nodes}
-    return BentoSkeleton("fixture", "1", CoordinateSystem.SL_Z_UP, bones, "root")
+    return BentoSkeleton("fixture", "1", CoordinateSystem.SL_Z_UP,
+                         {b.name: b for b in nodes}, "root")
 
 
 def test_depth_first_render_order_and_ancestor_insertion():
@@ -42,7 +41,6 @@ def test_depth_first_render_order_and_ancestor_insertion():
 
 def test_consecutive_child_skin_joints_share_parent_render_entry():
     rig = _rig()
-    # Make hipR a child of hipL to create a direct parent->child skin joint chain.
     rig.bones["hipL"].children.append("hipR")
     rig.bones["hipR"].parent = "hipL"
     palette = build_viewer_joint_palette(rig, ["hipL", "hipR"])
@@ -52,9 +50,11 @@ def test_consecutive_child_skin_joints_share_parent_render_entry():
     assert palette.skin_offsets.shape == (3, 3)
 
 
-def test_palette_limit_counts_inserted_ancestor_entries():
-    with pytest.raises(ValidationError, match="limit"):
-        build_viewer_joint_palette(_rig(), ["jaw"], max_joints=1)
+def test_110_limit_applies_to_mesh_skin_joints_not_helper_entries():
+    palette = build_viewer_joint_palette(_rig(), ["jaw"], max_skin_joints=1)
+    assert len(palette.entries) == 2
+    with pytest.raises(ValidationError, match="skin joints"):
+        build_viewer_joint_palette(_rig(), ["jaw", "hipL"], max_skin_joints=1)
 
 
 def test_duplicate_or_missing_mesh_joint_names_are_rejected():
