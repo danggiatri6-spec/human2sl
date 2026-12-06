@@ -12,7 +12,7 @@ import numpy as np
 from human2sl.core.models import MeshData, SkeletonData, TextureData, WeightData
 from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_sl
 from human2sl.core.texture_engine import save_texture
-from human2sl.core.weight_engine import validate_weights_for_sl
+from human2sl.core.weight_engine import compact_weight_palette, validate_weights_for_sl
 from human2sl.logging_config import ExportError
 from human2sl.specs.sl_spec import SL_SUPPORTED_TEXTURE_SIZES
 
@@ -208,6 +208,10 @@ def export_sl_collada(package: SLExportPackage) -> Path:
     if has_skin:
         skel: BentoSkeleton = package.skeleton  # type: ignore[assignment]
         weights: WeightData = package.weights  # type: ignore[assignment]
+        try:
+            weights, _joint_index_remap = compact_weight_palette(weights, max_joints=110)
+        except Exception as exc:
+            raise ExportError(f\"Cannot build Second Life mesh joint palette: {exc}\") from exc
         lib_ctrl = ET.SubElement(root, "library_controllers")
         ctrl = ET.SubElement(lib_ctrl, "controller", id=ctrl_id, name=ctrl_id)
         skin = ET.SubElement(ctrl, "skin", source=f"#{geom_id}")
