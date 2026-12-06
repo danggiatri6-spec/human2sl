@@ -82,3 +82,31 @@ def test_cross_topology_transfer_requires_exact_source_vertex_domain():
     bad_weights = MakeHumanWeights(groups={}, vertex_count=3)
     with pytest.raises(ValidationError, match="vertex domain"):
         transfer_weights_across_topology(source, target, bad_weights)
+
+
+def test_cross_topology_transfer_interpolates_weights_on_different_vertex_layout():
+    source = _mesh("source", 0.0)
+    target = MeshData(
+        name="different_topology",
+        positions=np.asarray([
+            [0.50, 0.25, 0.01],
+            [0.75, 0.25, 0.01],
+            [0.50, 0.50, 0.01],
+        ], dtype=np.float32),
+        face_vertex_indices=np.asarray([[0, 1, 2]], dtype=np.int32),
+    )
+    result = transfer_weights_across_topology(
+        source, target, _weights(), max_distance_m=0.05
+    )
+    assert result.report.valid_vertices == 3
+
+    a_indices, a_values = result.weights.groups["bone_A"]
+    b_indices, b_values = result.weights.groups["bone_B"]
+    a = np.zeros(3, dtype=np.float64)
+    b = np.zeros(3, dtype=np.float64)
+    a[a_indices] = a_values
+    b[b_indices] = b_values
+    np.testing.assert_allclose(a + b, np.ones(3), atol=1e-6)
+    # The first target vertex projects to source face (0, 1, 2) with
+    # barycentrics (0.5, 0.25, 0.25), hence A=0.75 and B=0.25.
+    np.testing.assert_allclose([a[0], b[0]], [0.75, 0.25], atol=1e-5)
