@@ -36,6 +36,11 @@ class FanoutGroupReport:
     out_of_range_vertices: int
     mean_dominant_probability: float
     min_dominant_probability: float
+    nearest_distance_min_m: float = 0.0
+    nearest_distance_median_m: float = 0.0
+    nearest_distance_mean_m: float = 0.0
+    nearest_distance_max_m: float = 0.0
+    nearest_target_bone_counts: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -221,6 +226,15 @@ def transfer_projected_weights_to_bento_geometrically(
             out_of_range_vertices=out_count,
             mean_dominant_probability=float(np.mean(accepted_dominant)) if accepted_dominant.size else 0.0,
             min_dominant_probability=float(np.min(accepted_dominant)) if accepted_dominant.size else 0.0,
+            nearest_distance_min_m=float(np.min(nearest_distance)),
+            nearest_distance_median_m=float(np.median(nearest_distance)),
+            nearest_distance_mean_m=float(np.mean(nearest_distance)),
+            nearest_distance_max_m=float(np.max(nearest_distance)),
+            nearest_target_bone_counts={
+                targets[int(column)]: int(count)
+                for column, count in enumerate(np.bincount(nearest_order[:, 0], minlength=len(targets)))
+                if count
+            },
         ))
 
     if strict and unresolved:
