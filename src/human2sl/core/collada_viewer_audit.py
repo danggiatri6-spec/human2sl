@@ -14,6 +14,7 @@ import numpy as np
 
 from human2sl.core.export_engine import COLLADA_NS
 from human2sl.logging_config import ValidationError
+from human2sl.specs.sl_spec import SL_VIEWER_LEGACY_REQUIRED_JOINTS
 
 
 _NS = {"c": COLLADA_NS}
@@ -99,6 +100,12 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
             raise ValidationError("COLLADA Viewer audit: JOINT Name_array/accessor count mismatch.")
         if not joint_names or len(set(joint_names)) != len(joint_names):
             raise ValidationError("COLLADA Viewer audit: JOINT names must be non-empty and unique.")
+        missing_legacy = [name for name in SL_VIEWER_LEGACY_REQUIRED_JOINTS if name not in joint_names]
+        if missing_legacy:
+            raise ValidationError(
+                "COLLADA Viewer audit: legacy skin upload requires these Viewer joints: "
+                + ", ".join(missing_legacy)
+            )
 
         ibm_array = _required(ibm_source, "c:float_array", "inverse bind float_array")
         ibm_values = np.asarray([float(x) for x in _tokens(ibm_array, "inverse bind array")], dtype=np.float64)
@@ -251,6 +258,8 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
             "geometry": geometry_ref,
             "vertex_count": vertex_count,
             "joint_count": len(joint_names),
+            "legacy_rig_ready": True,
+            "legacy_required_joint_count": len(SL_VIEWER_LEGACY_REQUIRED_JOINTS),
             "max_positive_influences": max_influences,
             "max_bind_identity_error": max_bind_error,
             "max_weight_sum_error": max_weight_sum_error,
