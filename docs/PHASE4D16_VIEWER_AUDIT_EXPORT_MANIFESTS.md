@@ -24,17 +24,15 @@ why a particular region is or is not ready for optional custom joint-position
 upload, while standard legacy skin-weight readiness remains separately stated.
 
 
-## Measured real-asset results (CI artifact 15996691389)
+## Corrected interpretation of the 19-joint gate
 
-| Region | Scene joints | Skin joints | Legacy 11-name gate | Custom 19-name gate | Max bind identity error | Max weight-sum error |
-|---|---:|---:|---|---|---:|---:|
-| Head | 133 | 22 | Pass | Not ready (4 arm joints missing) | 4.44e-16 | 1.00e-6 |
-| Upper | 133 | 55 | Pass | Pass | 4.44e-16 | 1.00e-6 |
-| Lower | 133 | 14 | Pass | Not ready (8 upper-limb joints missing) | 2.22e-16 | 1.00e-6 |
+The custom joint-position upload gate checks whether the required joints exist
+in the COLLADA scene skeleton, not whether every region's skin controller
+references all 19 names. All three real exports include the complete 133-joint
+Bento scene skeleton, so Head, Upper and Lower all pass this scene-rig gate.
+Their skin palettes correctly remain compact (22/55/14 joints).
 
-All three are ready under the inspected legacy standard skin-weight name gate.
-Only Upper passes the separate custom 19-joint name gate. Head and Lower are
-not rejected for standard skin weights; the false custom gate is recorded as
-a capability boundary, not silently treated as a skin-weight failure.
+The previous per-region "missing custom joints" interpretation was incorrect
+because it checked the compact skin JOINT array. The code and aggregate CI gate
+now use scene JOINT nodes instead.
 
-CI on HEAD `480424e8`: **123 passed, 13 skipped, 6 warnings**.
