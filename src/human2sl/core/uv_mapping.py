@@ -134,6 +134,7 @@ class UVMappingEngine:
         target_face_uv_indices: NDArray[np.int32],
         face_pairs: Sequence[Tuple[int, int]],
         region_name: str,
+        skip_degenerate: bool = False,
     ) -> UVRegionMapping:
         """Build a UVRegionMapping from explicit (source_face_idx, target_face_idx) pairs."""
         if not source_mesh.has_uvs or source_mesh.face_uv_indices is None:
@@ -165,8 +166,12 @@ class UVMappingEngine:
             tgt_uv3 = target_uvs[list(tgt_uv_idx)].astype(np.float32)
 
             if _triangle_2d_area(src_uv3) < 1e-10:
+                if skip_degenerate:
+                    continue
                 raise ValidationError(f"Degenerate source UV triangle on face {src_fi}")
             if _triangle_2d_area(tgt_uv3) < 1e-10:
+                if skip_degenerate:
+                    continue
                 raise ValidationError(f"Degenerate target UV triangle on face {tgt_fi}")
 
             mappings.append(
