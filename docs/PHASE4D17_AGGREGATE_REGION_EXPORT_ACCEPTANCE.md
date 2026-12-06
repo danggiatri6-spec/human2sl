@@ -14,7 +14,7 @@ The aggregate gate requires:
 - explicit `viewer_import_verified: false` to prevent a static file audit
   from being mistaken for an actual Viewer import.
 
-The separate custom 19-joint name gate is also asserted against the pinned
+The separate custom 19-joint scene-rig gate is also asserted against the pinned
 region behavior: Upper passes; Head and Lower do not. That does not invalidate
 their legacy standard-skin readiness.
 
