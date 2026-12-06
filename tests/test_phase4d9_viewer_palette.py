@@ -75,6 +75,7 @@ def test_pivot_corrected_matrix_rotates_offset_before_translation():
 
 def test_viewer_owned_avatar_root_is_inserted_above_pelvis_skin_joint():
     rig = _rig()
+    rig.bones["root"].pivot = (0.0, 0.0, 1.25)
     palette = build_viewer_joint_palette(rig, ["root"])
     assert [(entry.bone_name, entry.skin_joint_name) for entry in palette.entries] == [
         ("__viewer_avatar_root__", None),
