@@ -15,7 +15,14 @@ JSON-compatible schema (version 1) with:
 - per-fanout source group target bones and weighted/resolved/ambiguous/out-of-range
   counts;
 - unresolved target vertex indices;
+- nearest bone-segment distance min/median/mean/max and closest-target counts;
 - recomputed weight-sum range/error and per-vertex influence-count bounds.
+
+The distance distribution is important for distinguishing a semantic fanout
+collision from a coordinate-frame or region-registration problem. In
+particular, the first real three-region run found zero resolved foot/toe
+fanout vertices in Lower; the next calibration step must inspect the measured
+segment distances before changing thresholds or mapping policy.
 
 `write_weight_diagnostic_report` writes stable sorted JSON and a Markdown
 summary. The writer is deterministic for the same in-memory result.
