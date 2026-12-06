@@ -38,7 +38,8 @@ It does **not** yet perform source MakeHuman mesh skin deformation using the Mak
 
 ## Verification status
 
-- Code and regression tests have been added to the feature branch.
-- Tests have **not** been executed in this editing environment; no pytest pass is claimed.
-- Real MakeHuman asset parsing and the full 133-bone mapping need a run against the user's local MakeHuman assets.
-- Second Life Viewer import and deformation checks remain outstanding.
+- GitHub Actions run #3 on commit `3c972b8`: **54 passed, 13 skipped, 6 warnings** in 7.78 seconds (Ubuntu, Python 3.11, Qt offscreen).
+- The skipped tests include environment-dependent checks; in particular, the real MakeHuman source assets referenced by the Windows-only local path were not available on the Ubuntu runner.
+- The passing CI run validates the automated repository suite, including the new mapped-rig-to-Collada integration test and the matrix/weight validation regressions.
+- Real MakeHuman asset parsing and the full 133-bone mapping still need a run against the user's local MakeHuman assets.
+- Second Life Viewer import and actual in-viewer deformation checks remain outstanding.
