@@ -261,8 +261,16 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         "face_count": target_region.face_count,
         "skin_joint_count": int(joint_array.attrib["count"]),
         "skin_joint_names": joint_array.text.split(),
-        "max_influences": 4,
-        "viewer_upload_verified": False,
+        "scene_joint_count": viewer_audit["controllers"][0]["scene_joint_count"],
+        "scene_joint_mapping_complete": viewer_audit["controllers"][0]["scene_joint_mapping_complete"],
+        "legacy_rig_ready": viewer_audit["controllers"][0]["legacy_rig_ready"],
+        "legacy_required_joint_count": viewer_audit["controllers"][0]["legacy_required_joint_count"],
+        "joint_position_name_gate_passed": viewer_audit["controllers"][0]["joint_position_name_gate_passed"],
+        "missing_joint_position_names": viewer_audit["controllers"][0]["missing_joint_position_names"],
+        "max_bind_identity_error": viewer_audit["controllers"][0]["max_bind_identity_error"],
+        "max_weight_sum_error": viewer_audit["controllers"][0]["max_weight_sum_error"],
+        "max_influences": viewer_audit["controllers"][0]["max_positive_influences"],
+        "viewer_import_verified": viewer_audit["viewer_import_verified"],
     }
     (collada_dir / f"{region}-export-manifest.json").write_text(
         json.dumps(export_manifest, indent=2, sort_keys=True), encoding="utf-8"
