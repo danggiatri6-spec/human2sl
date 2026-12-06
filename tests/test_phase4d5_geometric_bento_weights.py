@@ -104,7 +104,7 @@ def test_geometric_fanout_rejects_equal_distance_ambiguity_in_strict_mode():
         name="target",
         positions=np.asarray([[0.05, 0.5, 0]], dtype=np.float32),
     )
-    with pytest.raises(ValidationError, match="remains ambiguous"):
+    with pytest.raises(ValidationError, match="ambiguous or out-of-range"):
         transfer_projected_weights_to_bento_geometrically(
             _weights(1), mesh, _mapping(skeleton), skeleton,
             distance_temperature_m=0.01, min_dominant_probability=0.60,
