@@ -1,0 +1,228 @@
+"""Anatomical Landmark System for Head, Upper, and Lower avatar regions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+from numpy.typing import NDArray
+
+from human2sl.core.coordinate_engine import CoordinateSystem
+from human2sl.core.models import MeshData
+from human2sl.logging_config import ValidationError
+
+HEAD_LANDMARKS: Tuple[str, ...] = (
+    "crown",
+    "forehead",
+    "left_eye_center",
+    "right_eye_center",
+    "nose_bridge",
+    "nose_tip",
+    "left_nostril",
+    "right_nostril",
+    "mouth_center",
+    "left_mouth_corner",
+    "right_mouth_corner",
+    "chin",
+    "left_ear",
+    "right_ear",
+    "neck_center",
+)
+
+UPPER_LANDMARKS: Tuple[str, ...] = (
+    "neck",
+    "left_shoulder",
+    "right_shoulder",
+    "left_armpit",
+    "right_armpit",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist",
+    "chest_center",
+    "waist_center",
+)
+
+LOWER_LANDMARKS: Tuple[str, ...] = (
+    "waist",
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle",
+    "left_foot",
+    "right_foot",
+)
+
+
+@dataclass(frozen=True)
+class LandmarkPoint:
+    """Single 3D anatomical landmark with provenance and confidence."""
+
+    name: str
+    position: NDArray[np.float32]  # (3,)
+    region: str
+    source: str                    # 'geometric' | 'manual'
+    confidence: float              # [0.0, 1.0]
+    coordinate_system: CoordinateSystem
+
+
+@dataclass
+class LandmarkSet:
+    """Collection of landmarks for an avatar region."""
+
+    region: str
+    coordinate_system: CoordinateSystem
+    source: str
+    points: Dict[str, LandmarkPoint] = field(default_factory=dict)
+    unreliable_landmarks: List[str] = field(default_factory=list)
+
+    def get_paired_arrays(
+        self,
+        other: LandmarkSet,
+        names: Optional[Tuple[str, ...]] = None,
+        min_confidence: float = 0.0,
+    ) -> Tuple[List[str], NDArray[np.float32], NDArray[np.float32]]:
+        """Return (matched_names, pts_self, pts_other) for shared landmarks."""
+        keys = names if names is not None else tuple(self.points.keys())
+        matched: List[str] = []
+        a_list: List[NDArray[np.float32]] = []
+        b_list: List[NDArray[np.float32]] = []
+        for k in keys:
+            if k in self.points and k in other.points:
+                p1, p2 = self.points[k], other.points[k]
+                if p1.confidence >= min_confidence and p2.confidence >= min_confidence:
+                    matched.append(k)
+                    a_list.append(p1.position)
+                    b_list.append(p2.position)
+        if not matched:
+            return [], np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.float32)
+        return matched, np.vstack(a_list).astype(np.float32), np.vstack(b_list).astype(np.float32)
+
+
+def extract_geometric_landmarks(
+    mesh: MeshData,
+    region: str,
+    coord_sys: CoordinateSystem = CoordinateSystem.SL_Z_UP,
+) -> LandmarkSet:
+    """Extract verifiable geometric landmarks in SL Z-up (+X forward, +Y left) space.
+
+    Joints/features that cannot be reliably detected from pure geometry are listed
+    in `unreliable_landmarks` instead of being fabricated.
+    """
+    if coord_sys != CoordinateSystem.SL_Z_UP:
+        raise ValidationError("Geometric landmark extraction expects SL_Z_UP orientation.")
+    if mesh.vertex_count < 8:
+        raise ValidationError(f"Mesh '{mesh.name}' has too few vertices for landmark extraction.")
+
+    pos = mesh.positions
+    bmin, bmax = mesh.bounding_box()
+    dz = float(bmax[2] - bmin[2])
+    dy = float(bmax[1] - bmin[1])
+    dx = float(bmax[0] - bmin[0])
+    lset = LandmarkSet(region=region, coordinate_system=coord_sys, source="geometric")
+
+    def _add(name: str, pt: NDArray[np.float32], conf: float) -> None:
+        lset.points[name] = LandmarkPoint(
+            name=name,
+            position=np.asarray(pt, dtype=np.float32),
+            region=region,
+            source="geometric",
+            confidence=conf,
+            coordinate_system=coord_sys,
+        )
+
+    if region == "head":
+        _add("crown", pos[int(np.argmax(pos[:, 2]))], 0.95)
+        _add("left_ear", pos[int(np.argmax(pos[:, 1]))], 0.85)
+        _add("right_ear", pos[int(np.argmin(pos[:, 1]))], 0.85)
+
+        neck_band = pos[pos[:, 2] <= bmin[2] + 0.10 * dz]
+        _add("neck_center", neck_band.mean(axis=0) if len(neck_band) else pos[int(np.argmin(pos[:, 2]))], 0.90)
+
+        # Chin: front-most lowest face band (12%..30% of head height, x > center_x)
+        cx = float(0.5 * (bmin[0] + bmax[0]))
+        chin_cand = pos[(pos[:, 2] <= bmin[2] + 0.30 * dz) & (pos[:, 0] > cx)]
+        _add("chin", chin_cand[int(np.argmax(chin_cand[:, 0]))] if len(chin_cand) else pos[int(np.argmin(pos[:, 2]))], 0.80)
+
+        # Nose tip: max X in mid-height central band (35%..65% of head height, |y| < 0.2*dy)
+        mid_face = pos[(pos[:, 2] >= bmin[2] + 0.35 * dz) & (pos[:, 2] <= bmin[2] + 0.65 * dz) & (np.abs(pos[:, 1]) <= 0.20 * dy)]
+        nose_pt = mid_face[int(np.argmax(mid_face[:, 0]))] if len(mid_face) else pos[int(np.argmax(pos[:, 0]))]
+        _add("nose_tip", nose_pt, 0.90)
+
+        forehead_band = pos[(pos[:, 2] >= bmin[2] + 0.68 * dz) & (pos[:, 2] <= bmin[2] + 0.85 * dz) & (np.abs(pos[:, 1]) <= 0.20 * dy)]
+        if len(forehead_band):
+            _add("forehead", forehead_band[int(np.argmax(forehead_band[:, 0]))], 0.80)
+
+        # Facial sub-features without semantic vertex labels are marked unreliable unless annotated
+        lset.unreliable_landmarks.extend([
+            "left_eye_center", "right_eye_center", "nose_bridge",
+            "left_nostril", "right_nostril", "mouth_center",
+            "left_mouth_corner", "right_mouth_corner",
+        ])
+        return lset
+
+    if region == "upper":
+        neck_band = pos[pos[:, 2] >= bmax[2] - 0.08 * dz]
+        _add("neck", neck_band.mean(axis=0) if len(neck_band) else pos[int(np.argmax(pos[:, 2]))], 0.90)
+        waist_band = pos[pos[:, 2] <= bmin[2] + 0.08 * dz]
+        _add("waist_center", waist_band.mean(axis=0) if len(waist_band) else pos[int(np.argmin(pos[:, 2]))], 0.90)
+        chest_band = pos[(pos[:, 2] >= bmin[2] + 0.55 * dz) & (pos[:, 2] <= bmin[2] + 0.72 * dz) & (np.abs(pos[:, 1]) <= 0.15 * dy)]
+        if len(chest_band):
+            _add("chest_center", chest_band.mean(axis=0), 0.75)
+
+        _add("left_wrist", pos[int(np.argmax(pos[:, 1]))], 0.85)
+        _add("right_wrist", pos[int(np.argmin(pos[:, 1]))], 0.85)
+
+        # Shoulder pivots estimated at ~80% upper-body height, +/- 18% of torso width
+        sh_z = bmin[2] + 0.80 * dz
+        sh_band = pos[(np.abs(pos[:, 2] - sh_z) <= 0.06 * dz) & (np.abs(pos[:, 1]) <= 0.25 * dy)]
+        if len(sh_band) >= 4:
+            _add("left_shoulder", np.array([sh_band[:, 0].mean(), sh_band[:, 1].max() * 0.85, sh_z], dtype=np.float32), 0.70)
+            _add("right_shoulder", np.array([sh_band[:, 0].mean(), sh_band[:, 1].min() * 0.85, sh_z], dtype=np.float32), 0.70)
+
+        lset.unreliable_landmarks.extend(["left_armpit", "right_armpit", "left_elbow", "right_elbow"])
+        return lset
+
+    if region == "lower":
+        waist_band = pos[pos[:, 2] >= bmax[2] - 0.06 * dz]
+        _add("waist", waist_band.mean(axis=0) if len(waist_band) else pos[int(np.argmax(pos[:, 2]))], 0.90)
+
+        l_foot = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] > 0)]
+        r_foot = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] < 0)]
+        if len(l_foot):
+            _add("left_foot", l_foot.mean(axis=0), 0.85)
+        if len(r_foot):
+            _add("right_foot", r_foot.mean(axis=0), 0.85)
+
+        hip_z = bmin[2] + 0.85 * dz
+        _add("left_hip", np.array([0.0, 0.25 * dy, hip_z], dtype=np.float32), 0.70)
+        _add("right_hip", np.array([0.0, -0.25 * dy, hip_z], dtype=np.float32), 0.70)
+
+        lset.unreliable_landmarks.extend(["left_knee", "right_knee", "left_ankle", "right_ankle"])
+        return lset
+
+    raise ValidationError(f"Unsupported landmark region: '{region}'")
+
+
+def merge_manual_landmarks(base: LandmarkSet, manual_points: Dict[str, NDArray[np.float32]]) -> LandmarkSet:
+    """Overlay manually annotated landmarks (confidence=1.0) onto a LandmarkSet."""
+    merged = LandmarkSet(
+        region=base.region,
+        coordinate_system=base.coordinate_system,
+        source=f"{base.source}+manual",
+        points=dict(base.points),
+        unreliable_landmarks=[k for k in base.unreliable_landmarks if k not in manual_points],
+    )
+    for name, pt in manual_points.items():
+        merged.points[name] = LandmarkPoint(
+            name=name,
+            position=np.asarray(pt, dtype=np.float32),
+            region=base.region,
+            source="manual",
+            confidence=1.0,
+            coordinate_system=base.coordinate_system,
+        )
+    return merged
