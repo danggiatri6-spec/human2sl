@@ -63,7 +63,7 @@ def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(t
     assert audit["controllers"][0]["legacy_rig_ready"] is True
     assert audit["controllers"][0]["scene_joint_mapping_complete"] is True
     assert audit["controllers"][0]["scene_joint_count"] == 12
-    assert audit["controllers"][0]["joint_position_upload_ready"] is False
+    assert audit["controllers"][0]["joint_position_name_gate_passed"] is False
     assert audit["controllers"][0]["max_positive_influences"] == 2
     assert audit["controllers"][0]["max_bind_identity_error"] < 2e-4
     assert audit["viewer_import_verified"] is False
