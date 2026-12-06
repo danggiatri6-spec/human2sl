@@ -71,3 +71,20 @@ def test_pivot_corrected_matrix_rotates_offset_before_translation():
         expected = palette.world_matrices[i].copy()
         expected[:3, 3] += expected[:3, :3] @ palette.skin_offsets[i]
         np.testing.assert_allclose(palette.pivot_rotated_matrices[i], expected, atol=1e-6)
+
+
+def test_viewer_owned_avatar_root_is_inserted_above_pelvis_skin_joint():
+    rig = _rig()
+    palette = build_viewer_joint_palette(rig, ["root"])
+    assert [(entry.bone_name, entry.skin_joint_name) for entry in palette.entries] == [
+        ("__viewer_avatar_root__", None),
+        ("root", "root"),
+    ]
+    np.testing.assert_allclose(palette.world_matrices[0], np.eye(4), atol=1e-7)
+    np.testing.assert_allclose(palette.skin_offsets[0], np.zeros(3), atol=1e-7)
+    np.testing.assert_allclose(
+        palette.skin_offsets[1],
+        -np.asarray(rig.bones["root"].pivot, dtype=np.float64),
+        atol=1e-7,
+    )
+    assert palette.world_matrices.shape[0] == palette.skin_offsets.shape[0] == 2
