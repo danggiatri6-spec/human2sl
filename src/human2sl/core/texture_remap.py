@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from human2sl.core.head_uv_diagnostics import PixelSourceCategory
-from human2sl.core.models import TextureData
+from human2sl.core.models import MeshData, TextureData
 from human2sl.core.uv_mapping import UVMappingData, validate_uv_mapping
 from human2sl.logging_config import ValidationError
 
@@ -231,6 +231,35 @@ def remap_texture(
         accum_color[mapped_mask] / accum_weight[mapped_mask, None], 0, 255
     ).astype(np.uint8)
 
+    return _finalize_remap_result(
+        source_texture=source_texture,
+        region_name=region_name,
+        target_size=target_size,
+        canvas=canvas,
+        mapped_mask=mapped_mask,
+        padding_iterations=padding_iterations,
+        island_mask=island_mask,
+        protected_mask=protected_mask,
+        keep_native_blank_transparent=keep_native_blank_transparent,
+        enable_trace=enable_trace,
+        source_oob_mask=source_oob_mask,
+    )
+
+
+def _finalize_remap_result(
+    source_texture: TextureData,
+    region_name: str,
+    target_size: int,
+    canvas: NDArray[np.uint8],
+    mapped_mask: NDArray[np.bool_],
+    padding_iterations: int,
+    island_mask: Optional[NDArray[np.int32]],
+    protected_mask: Optional[NDArray[np.bool_]],
+    keep_native_blank_transparent: bool,
+    enable_trace: bool,
+    source_oob_mask: Optional[NDArray[np.bool_]] = None,
+) -> TextureRemapResult:
+    """Apply UV padding, hole detection, and optional pixel tracing to a baked canvas."""
     padded_canvas, filled_mask = _dilate_uv_padding(
         canvas,
         mapped_mask,
@@ -241,7 +270,6 @@ def remap_texture(
     )
     hole_mask = _detect_uv_holes(mapped_mask)
 
-    # Visualization: green = mapped, blue = padded, red = enclosed hole
     vis = np.full((target_size, target_size, 4), (20, 24, 30, 255), dtype=np.uint8)
     vis[filled_mask & (~mapped_mask)] = (60, 140, 240, 255)
     vis[mapped_mask] = (60, 200, 120, 255)
@@ -291,4 +319,226 @@ def remap_texture(
         ),
         pixel_trace_map=trace_map,
         pixel_trace_summary=trace_summary,
+    )
+
+
+def _outward_normals(verts: NDArray[np.float32], faces: NDArray[np.int32]) -> Tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """Compute outward-oriented unit face normals and vertex normals (handles CW/CCW meshes)."""
+    v0 = verts[faces[:, 0]]
+    v1 = verts[faces[:, 1]]
+    v2 = verts[faces[:, 2]]
+    fn = np.cross(v1 - v0, v2 - v0)
+    center = verts.mean(axis=0)
+    if np.sum((v0 - center) * fn) < 0.0:
+        fn = -fn
+    vn = np.zeros_like(verts, dtype=np.float32)
+    np.add.at(vn, faces[:, 0], fn)
+    np.add.at(vn, faces[:, 1], fn)
+    np.add.at(vn, faces[:, 2], fn)
+    fn_unit = fn / np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-8)
+    vn_unit = vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-8)
+    return fn_unit.astype(np.float32), vn_unit.astype(np.float32)
+
+
+def _closest_points_batch(
+    pts: NDArray[np.float32],
+    tri_a: NDArray[np.float32],
+    tri_b: NDArray[np.float32],
+    tri_c: NDArray[np.float32],
+) -> Tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """Vectorized closest point barycentric coords (N, 3) and squared distance (N,) on triangles."""
+    ab = tri_b - tri_a
+    ac = tri_c - tri_a
+    ap = pts - tri_a
+    d1 = np.sum(ab * ap, axis=1)
+    d2 = np.sum(ac * ap, axis=1)
+    bp = pts - tri_b
+    d3 = np.sum(ab * bp, axis=1)
+    d4 = np.sum(ac * bp, axis=1)
+    cp = pts - tri_c
+    d5 = np.sum(ab * cp, axis=1)
+    d6 = np.sum(ac * cp, axis=1)
+
+    vc = d1 * d4 - d3 * d2
+    vb = d5 * d2 - d1 * d6
+    va = d3 * d6 - d5 * d4
+    denom = 1.0 / np.maximum(va + vb + vc, 1e-12)
+    v = vb * denom
+    w = vc * denom
+    u = 1.0 - v - w
+
+    m_a = (d1 <= 0.0) & (d2 <= 0.0)
+    u = np.where(m_a, 1.0, u); v = np.where(m_a, 0.0, v); w = np.where(m_a, 0.0, w)
+    m_b = (~m_a) & (d3 >= 0.0) & (d4 <= d3)
+    u = np.where(m_b, 0.0, u); v = np.where(m_b, 1.0, v); w = np.where(m_b, 0.0, w)
+    m_ab = (~m_a) & (~m_b) & (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
+    t_ab = d1 / np.maximum(d1 - d3, 1e-12)
+    u = np.where(m_ab, 1.0 - t_ab, u); v = np.where(m_ab, t_ab, v); w = np.where(m_ab, 0.0, w)
+    m_c = (~m_a) & (~m_b) & (~m_ab) & (d6 >= 0.0) & (d5 <= d6)
+    u = np.where(m_c, 0.0, u); v = np.where(m_c, 0.0, v); w = np.where(m_c, 1.0, w)
+    m_ac = (~m_a) & (~m_b) & (~m_ab) & (~m_c) & (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
+    t_ac = d2 / np.maximum(d2 - d6, 1e-12)
+    u = np.where(m_ac, 1.0 - t_ac, u); v = np.where(m_ac, 0.0, v); w = np.where(m_ac, t_ac, w)
+    m_bc = (~m_a) & (~m_b) & (~m_ab) & (~m_c) & (~m_ac) & (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0)
+    t_bc = (d4 - d3) / np.maximum((d4 - d3) + (d5 - d6), 1e-12)
+    u = np.where(m_bc, 0.0, u); v = np.where(m_bc, 1.0 - t_bc, v); w = np.where(m_bc, t_bc, w)
+
+    closest = u[:, None] * tri_a + v[:, None] * tri_b + w[:, None] * tri_c
+    dist2 = np.sum((pts - closest) ** 2, axis=1)
+    return np.stack([u, v, w], axis=1), dist2
+
+
+def bake_texture_3d(
+    source_texture: TextureData,
+    source_mesh: MeshData,
+    target_mesh: MeshData,
+    region_name: str,
+    target_size: int = 1024,
+    max_distance_m: float = 0.10,
+    min_normal_cos: float = 0.0,
+    valid_source_faces: Optional[NDArray[np.bool_]] = None,
+    padding_iterations: int = 8,
+    island_mask: Optional[NDArray[np.int32]] = None,
+    protected_mask: Optional[NDArray[np.bool_]] = None,
+    keep_native_blank_transparent: bool = True,
+    enable_trace: bool = False,
+    k_vert: int = 12,
+) -> TextureRemapResult:
+    """Bake source_texture onto target_mesh UV space via per-pixel 3D surface projection."""
+    if target_size <= 0:
+        raise ValidationError(f"target_size must be positive, got {target_size}")
+    if not source_mesh.has_uvs or source_mesh.face_uv_indices is None:
+        raise ValidationError(f"Source mesh '{source_mesh.name}' has no UVs.")
+    if not target_mesh.has_uvs or target_mesh.face_uv_indices is None:
+        raise ValidationError(f"Target mesh '{target_mesh.name}' has no UVs.")
+
+    src_f = source_texture.pixels.astype(np.float32)
+    if src_f.ndim == 2:
+        src_f = np.repeat(src_f[..., None], 4, axis=2)
+    elif src_f.shape[2] == 3:
+        alpha = np.full((*src_f.shape[:2], 1), 255.0, dtype=np.float32)
+        src_f = np.concatenate([src_f, alpha], axis=2)
+
+    _, sl_vn = _outward_normals(target_mesh.positions, target_mesh.face_vertex_indices)
+    mh_fn_all, _ = _outward_normals(source_mesh.positions, source_mesh.face_vertex_indices)
+
+    mh_faces = source_mesh.face_vertex_indices
+    mh_fuv = source_mesh.face_uv_indices
+    mh_fn = mh_fn_all
+    if valid_source_faces is not None:
+        mh_faces = mh_faces[valid_source_faces]
+        mh_fuv = mh_fuv[valid_source_faces]
+        mh_fn = mh_fn[valid_source_faces]
+
+    mh_v0 = source_mesh.positions[mh_faces[:, 0]]
+    mh_v1 = source_mesh.positions[mh_faces[:, 1]]
+    mh_v2 = source_mesh.positions[mh_faces[:, 2]]
+    mh_cent = (mh_v0 + mh_v1 + mh_v2) / 3.0
+
+    mh_uv0 = source_mesh.uvs[mh_fuv[:, 0]]
+    mh_uv1 = source_mesh.uvs[mh_fuv[:, 1]]
+    mh_uv2 = source_mesh.uvs[mh_fuv[:, 2]]
+
+    k = min(k_vert, len(mh_faces))
+    n_sl_v = target_mesh.positions.shape[0]
+    vert_knn = np.empty((n_sl_v, k), dtype=np.int32)
+    for vs in range(0, n_sl_v, 256):
+        ve = min(n_sl_v, vs + 256)
+        d2 = np.sum((target_mesh.positions[vs:ve, None, :] - mh_cent[None, :, :]) ** 2, axis=2)
+        vert_knn[vs:ve] = np.argpartition(d2, k, axis=1)[:, :k]
+
+    best_u = np.zeros((target_size, target_size), dtype=np.float32)
+    best_v = np.zeros((target_size, target_size), dtype=np.float32)
+    mapped_mask = np.zeros((target_size, target_size), dtype=bool)
+    max_d2 = max_distance_m * max_distance_m
+
+    sl_f = target_mesh.face_vertex_indices
+    sl_fuv = target_mesh.face_uv_indices
+    for ti in range(target_mesh.face_count):
+        t_uv = target_mesh.uvs[sl_fuv[ti]]
+        px = t_uv[:, 0] * (target_size - 1)
+        py = (1.0 - t_uv[:, 1]) * (target_size - 1)
+        x0 = max(0, int(np.floor(px.min())))
+        x1 = min(target_size - 1, int(np.ceil(px.max())))
+        y0 = max(0, int(np.floor(py.min())))
+        y1 = min(target_size - 1, int(np.ceil(py.max())))
+        if x1 < x0 or y1 < y0:
+            continue
+        denom = (py[1] - py[2]) * (px[0] - px[2]) + (px[2] - px[1]) * (py[0] - py[2])
+        if abs(denom) < 1e-8:
+            continue
+        xs = np.arange(x0, x1 + 1, dtype=np.float32) + 0.5
+        ys = np.arange(y0, y1 + 1, dtype=np.float32) + 0.5
+        gx, gy = np.meshgrid(xs, ys)
+        w0 = ((py[1] - py[2]) * (gx - px[2]) + (px[2] - px[1]) * (gy - py[2])) / denom
+        w1 = ((py[2] - py[0]) * (gx - px[2]) + (px[0] - px[2]) * (gy - py[2])) / denom
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+        if not np.any(inside):
+            continue
+        iy, ix = np.where(inside)
+        py_idx = iy + y0
+        px_idx = ix + x0
+
+        v_idx = sl_f[ti]
+        wa, wb, wc = w0[inside][:, None], w1[inside][:, None], w2[inside][:, None]
+        pts = (
+            wa * target_mesh.positions[v_idx[0]]
+            + wb * target_mesh.positions[v_idx[1]]
+            + wc * target_mesh.positions[v_idx[2]]
+        )
+        nrm = wa * sl_vn[v_idx[0]] + wb * sl_vn[v_idx[1]] + wc * sl_vn[v_idx[2]]
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-8)
+
+        cand = np.unique(vert_knn[v_idx].ravel())
+        nc = len(cand)
+        npix = len(pts)
+        dots = np.sum(np.repeat(nrm, nc, axis=0) * np.tile(mh_fn[cand], (npix, 1)), axis=1)
+        bary, d2 = _closest_points_batch(
+            np.repeat(pts, nc, axis=0),
+            np.tile(mh_v0[cand], (npix, 1)),
+            np.tile(mh_v1[cand], (npix, 1)),
+            np.tile(mh_v2[cand], (npix, 1)),
+        )
+        d2 = np.where((dots >= min_normal_cos) & (d2 <= max_d2), d2, 1e9)
+        d2_mat = d2.reshape(npix, nc)
+        best_k = np.argmin(d2_mat, axis=1)
+        ok = d2_mat[np.arange(npix), best_k] < 1e8
+        if not np.any(ok):
+            continue
+        win_b = bary.reshape(npix, nc, 3)[np.arange(npix)[ok], best_k[ok]]
+        win_t = cand[best_k[ok]]
+        uv_samp = (
+            win_b[:, 0:1] * mh_uv0[win_t]
+            + win_b[:, 1:2] * mh_uv1[win_t]
+            + win_b[:, 2:3] * mh_uv2[win_t]
+        )
+        oy, ox = py_idx[ok], px_idx[ok]
+        best_u[oy, ox] = uv_samp[:, 0]
+        best_v[oy, ox] = uv_samp[:, 1]
+        mapped_mask[oy, ox] = True
+
+    canvas = np.zeros((target_size, target_size, 4), dtype=np.uint8)
+    if np.any(mapped_mask):
+        sampled = _sample_bilinear(src_f, best_u[mapped_mask], best_v[mapped_mask])
+        canvas[mapped_mask] = np.clip(sampled, 0, 255).astype(np.uint8)
+
+    source_oob_mask: Optional[NDArray[np.bool_]] = None
+    if enable_trace:
+        source_oob_mask = mapped_mask & (
+            (best_u < 0.0) | (best_u > 1.0) | (best_v < 0.0) | (best_v > 1.0)
+        )
+
+    return _finalize_remap_result(
+        source_texture=source_texture,
+        region_name=region_name,
+        target_size=target_size,
+        canvas=canvas,
+        mapped_mask=mapped_mask,
+        padding_iterations=padding_iterations,
+        island_mask=island_mask,
+        protected_mask=protected_mask,
+        keep_native_blank_transparent=keep_native_blank_transparent,
+        enable_trace=enable_trace,
+        source_oob_mask=source_oob_mask,
     )

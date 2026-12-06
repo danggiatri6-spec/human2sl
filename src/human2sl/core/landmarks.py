@@ -191,8 +191,8 @@ def extract_geometric_landmarks(
             else:
                 lset.unreliable_landmarks.append(side)
 
-        # Nose bridge (saddle between eyes)
-        bridge_band = pos[(pos[:, 2] >= bmin[2] + 0.54 * dz) & (pos[:, 2] <= bmin[2] + 0.64 * dz) & (np.abs(pos[:, 1]) <= 0.012) & (pos[:, 0] > cx)]
+        # Nose bridge (saddle between eyes, restricted to midline)
+        bridge_band = pos[(pos[:, 2] >= bmin[2] + 0.54 * dz) & (pos[:, 2] <= bmin[2] + 0.64 * dz) & (np.abs(pos[:, 1]) <= 0.005) & (pos[:, 0] > cx)]
         if len(bridge_band):
             _add("nose_bridge", bridge_band[int(np.argmin(bridge_band[:, 0]))], 0.80)
         else:

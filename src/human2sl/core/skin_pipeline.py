@@ -28,7 +28,7 @@ from human2sl.core.surface_correspondence import (
     SurfaceCorrespondenceEngine,
 )
 from human2sl.core.texture_engine import load_texture, save_texture
-from human2sl.core.texture_remap import remap_texture
+from human2sl.core.texture_remap import bake_texture_3d
 from human2sl.core.texture_seam import (
     ProtectedUVRegion,
     SeamColorDiffReport,
@@ -246,7 +246,7 @@ def run_full_avatar_skin_pipeline(
     mh_head = apply_transform_to_mesh(split_hb.head_mesh, tf)
     mh_body = apply_transform_to_mesh(split_hb.body_mesh, tf)
     mh_upper, _ = split_body_upper_lower(mh_body, waist_ratio=0.62)
-    _, mh_lower = split_body_upper_lower(mh_body, waist_ratio=0.70)
+    _, mh_lower = split_body_upper_lower(mh_body, waist_ratio=0.55)
 
     specs = {
         "head": (mh_head, sl_dir / "head" / "avatar_head.llm", 0.04, False, [ProtectedUVRegion("face_center", 0.30, 0.70, 0.35, 0.72)]),
@@ -290,13 +290,27 @@ def run_full_avatar_skin_pipeline(
         prot_masks_1024[rname] = p1024
         prot_masks_2048[rname] = p2048
 
-        res1 = remap_texture(
-            real_skin, mapping, rname, target_size=1024, supersample=2, padding_iterations=6,
-            island_mask=isl_1024, protected_mask=p1024, keep_native_blank_transparent=True, enable_trace=True,
+        valid_src = None
+        if rname == "head" and mh_part.has_uvs and mh_part.face_uv_indices is not None:
+            uv_c = mh_part.uvs[mh_part.face_uv_indices].mean(axis=1)
+            valid_src = ~(
+                ((uv_c[:, 0] < 0.20) & (uv_c[:, 1] > 0.40) & (uv_c[:, 1] < 0.65))
+                | ((uv_c[:, 0] > 0.70) & (uv_c[:, 1] < 0.145))
+            )
+
+        res1 = bake_texture_3d(
+            real_skin, pose.normalized_mesh, sl_m, rname,
+            target_size=1024, max_distance_m=0.10, min_normal_cos=0.0,
+            valid_source_faces=valid_src, padding_iterations=8,
+            island_mask=isl_1024, protected_mask=p1024,
+            keep_native_blank_transparent=True, enable_trace=True,
         )
-        res2 = remap_texture(
-            real_skin, mapping, rname, target_size=2048, supersample=1, padding_iterations=8,
-            island_mask=isl_2048, protected_mask=p2048, keep_native_blank_transparent=True, enable_trace=True,
+        res2 = bake_texture_3d(
+            real_skin, pose.normalized_mesh, sl_m, rname,
+            target_size=2048, max_distance_m=0.10, min_normal_cos=0.0,
+            valid_source_faces=valid_src, padding_iterations=10,
+            island_mask=isl_2048, protected_mask=p2048,
+            keep_native_blank_transparent=True, enable_trace=True,
         )
         raw_1024[rname] = res1.remapped_texture
         raw_2048[rname] = res2.remapped_texture
