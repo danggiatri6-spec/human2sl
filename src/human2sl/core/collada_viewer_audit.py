@@ -14,7 +14,10 @@ import numpy as np
 
 from human2sl.core.export_engine import COLLADA_NS
 from human2sl.logging_config import ValidationError
-from human2sl.specs.sl_spec import SL_VIEWER_LEGACY_REQUIRED_JOINTS
+from human2sl.specs.sl_spec import (
+    SL_VIEWER_JOINT_POSITION_REQUIRED_JOINTS,
+    SL_VIEWER_LEGACY_REQUIRED_JOINTS,
+)
 
 
 _NS = {"c": COLLADA_NS}
@@ -133,32 +136,42 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
             raise ValidationError("COLLADA Viewer audit: instance_controller skeleton root is missing.")
 
         joint_node_by_sid: dict[str, ET.Element] = {}
+        scene_joint_nodes: dict[str, ET.Element] = {}
         for skeleton_ref in skeleton_refs:
             root_node = node_by_id[skeleton_ref]
             for node in [root_node, *root_node.findall(".//c:node", _NS)]:
-                sid = node.attrib.get("sid")
-                if sid:
-                    if sid in joint_node_by_sid and joint_node_by_sid[sid] is not node:
-                        raise ValidationError(f"COLLADA Viewer audit: duplicate JOINT sid '{sid}' under skeleton roots.")
-                    joint_node_by_sid[sid] = node
+                if node.attrib.get("type") != "JOINT":
+                    continue
+                name = node.attrib.get("name", "")
+                sid = node.attrib.get("sid", "")
+                if not name or not sid or name != sid:
+                    raise ValidationError("COLLADA Viewer audit: every scene JOINT needs matching non-empty name and sid.")
+                if name in scene_joint_nodes and scene_joint_nodes[name] is not node:
+                    raise ValidationError(f"COLLADA Viewer audit: duplicate scene joint name '{name}'.")
+                if sid in joint_node_by_sid and joint_node_by_sid[sid] is not node:
+                    raise ValidationError(f"COLLADA Viewer audit: duplicate JOINT sid '{sid}' under skeleton roots.")
+                matrix_node = node.find("c:matrix", _NS)
+                if matrix_node is None or matrix_node.attrib.get("sid") != "transform":
+                    raise ValidationError(
+                        f"COLLADA Viewer audit: scene joint '{name}' needs a matrix with sid='transform' "
+                        "for the Viewer joint-translation resolver."
+                    )
+                scene_joint_nodes[name] = node
+                joint_node_by_sid[sid] = node
+        if not scene_joint_nodes:
+            raise ValidationError("COLLADA Viewer audit: declared skeleton roots contain no JOINT nodes.")
         missing_nodes = [name for name in joint_names if name not in joint_node_by_sid]
         if missing_nodes:
             raise ValidationError(
                 "COLLADA Viewer audit: JOINT names do not resolve to skeleton node sid: "
                 + ", ".join(missing_nodes[:10])
             )
-        for name in joint_names:
-            joint_node = joint_node_by_sid[name]
-            if joint_node.attrib.get("name") != name:
-                raise ValidationError(
-                    f"COLLADA Viewer audit: joint node name does not match skin JOINT '{name}'."
-                )
-            matrix_node = joint_node.find("c:matrix", _NS)
-            if matrix_node is None or matrix_node.attrib.get("sid") != "transform":
-                raise ValidationError(
-                    f"COLLADA Viewer audit: joint '{name}' needs a matrix with sid='transform' "
-                    "for the Viewer joint-translation resolver."
-                )
+        missing_scene_names = [name for name in joint_names if name not in scene_joint_nodes]
+        if missing_scene_names:
+            raise ValidationError(
+                "COLLADA Viewer audit: skin JOINT names have no scene-parity node: "
+                + ", ".join(missing_scene_names[:10])
+            )
 
         global_cache: dict[int, np.ndarray] = {}
         def world_matrix(node: ET.Element) -> np.ndarray:
@@ -260,6 +273,15 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
             "joint_count": len(joint_names),
             "legacy_rig_ready": True,
             "legacy_required_joint_count": len(SL_VIEWER_LEGACY_REQUIRED_JOINTS),
+            "scene_joint_count": len(scene_joint_nodes),
+            "scene_joint_mapping_complete": True,
+            "joint_position_upload_ready": all(
+                name in joint_names for name in SL_VIEWER_JOINT_POSITION_REQUIRED_JOINTS
+            ),
+            "missing_joint_position_names": [
+                name for name in SL_VIEWER_JOINT_POSITION_REQUIRED_JOINTS
+                if name not in joint_names
+            ],
             "max_positive_influences": max_influences,
             "max_bind_identity_error": max_bind_error,
             "max_weight_sum_error": max_weight_sum_error,
