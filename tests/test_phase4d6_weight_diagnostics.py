@@ -265,8 +265,8 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         "scene_joint_mapping_complete": viewer_audit["controllers"][0]["scene_joint_mapping_complete"],
         "legacy_rig_ready": viewer_audit["controllers"][0]["legacy_rig_ready"],
         "legacy_required_joint_count": viewer_audit["controllers"][0]["legacy_required_joint_count"],
-        "joint_position_name_gate_passed": viewer_audit["controllers"][0]["joint_position_name_gate_passed"],
-        "missing_joint_position_names": viewer_audit["controllers"][0]["missing_joint_position_names"],
+        "joint_position_scene_gate_passed": viewer_audit["controllers"][0]["joint_position_scene_gate_passed"],
+        "missing_joint_position_scene_names": viewer_audit["controllers"][0]["missing_joint_position_scene_names"],
         "max_bind_identity_error": viewer_audit["controllers"][0]["max_bind_identity_error"],
         "max_weight_sum_error": viewer_audit["controllers"][0]["max_weight_sum_error"],
         "max_influences": viewer_audit["controllers"][0]["max_positive_influences"],
@@ -280,6 +280,8 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
     assert export_manifest["scene_joint_mapping_complete"] is True
     assert export_manifest["legacy_rig_ready"] is True
     assert export_manifest["legacy_required_joint_count"] == 11
+    assert export_manifest["joint_position_scene_gate_passed"] is True
+    assert export_manifest["missing_joint_position_scene_names"] == []
     assert export_manifest["max_bind_identity_error"] < 2e-4
     assert export_manifest["max_weight_sum_error"] < 1e-4
     assert export_manifest["max_influences"] <= 4
