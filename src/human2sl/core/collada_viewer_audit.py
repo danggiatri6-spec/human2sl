@@ -51,6 +51,15 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
     if not path.is_file():
         raise ValidationError(f"COLLADA Viewer audit: file not found: {path}")
     root = ET.parse(path).getroot()
+    asset = _required(root, "c:asset", "asset metadata")
+    unit = _required(asset, "c:unit", "asset unit")
+    if unit.attrib.get("name") != "meter" or not np.isclose(
+        float(unit.attrib.get("meter", "nan")), 1.0, atol=1e-9
+    ):
+        raise ValidationError("COLLADA Viewer audit: exported SL asset must declare meter=1.")
+    up_axis = _required(asset, "c:up_axis", "asset up_axis")
+    if (up_axis.text or "").strip() != "Z_UP":
+        raise ValidationError("COLLADA Viewer audit: exported SL asset must declare Z_UP.")
     controllers = root.findall(".//c:library_controllers/c:controller", _NS)
     if not controllers:
         return {"skinned": False, "controller_count": 0}
@@ -65,6 +74,11 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
 
     for controller in controllers:
         skin = _required(controller, "c:skin", "controller skin")
+        bind_shape = _required(skin, "c:bind_shape_matrix", "bind_shape_matrix")
+        bind_shape_values = [float(x) for x in _tokens(bind_shape, "bind_shape_matrix")]
+        bind_shape_matrix = _viewer_matrix(bind_shape_values)
+        if not np.allclose(bind_shape_matrix, np.eye(4), atol=1e-7):
+            raise ValidationError("COLLADA Viewer audit: SL export requires an identity bind_shape_matrix.")
         geometry_ref = skin.attrib.get("source", "").lstrip("#")
         if not geometry_ref:
             raise ValidationError("COLLADA Viewer audit: skin has no geometry source.")
@@ -255,6 +269,10 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
                 value = float(weight_values[weight_index])
                 if value < 0.0:
                     raise ValidationError(f"COLLADA Viewer audit: vertex {vertex_index} has a negative weight.")
+                if joint_index == -1 and value > 0.0:
+                    raise ValidationError(
+                        f"COLLADA Viewer audit: vertex {vertex_index} assigns positive weight to a null JOINT slot."
+                    )
                 if joint_index != -1 and value > 0.0:
                     positive_total += value
                     positive_count += 1
