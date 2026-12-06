@@ -26,6 +26,8 @@ Added `src/human2sl/core/collada_viewer_audit.py`:
 - resolves controller-to-geometry and all JOINT / INV_BIND_MATRIX / WEIGHT
   source references;
 - verifies JOINT name-array and inverse-bind matrix counts and accessors;
+- verifies the 11 required legacy-rig joint names used by the Viewer 26.5
+  standard skin-weight upload applicability check;
 - decodes matrices using the same documented float-array index order as the
   Viewer importer and verifies inverse-bind × decoded joint-world is identity
   within a small serialization tolerance;
