@@ -301,3 +301,49 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         np.ones(target_region.vertex_count),
         atol=1e-5,
     )
+
+
+
+def test_real_region_export_acceptance_manifest_consistency():
+    """Aggregate the three real-region manifests when running in CI."""
+    from pathlib import Path
+
+    output_dir_value = os.environ.get("HUMAN2SL_DIAGNOSTICS_DIR")
+    if not output_dir_value:
+        pytest.skip("Aggregate real-region acceptance report is generated in CI.")
+    collada_dir = Path(output_dir_value) / "collada"
+    regions = ("head", "upper", "lower")
+    manifests = {
+        region: json.loads((collada_dir / f"{region}-export-manifest.json").read_text(encoding="utf-8"))
+        for region in regions
+    }
+    expected_custom_gate = {"head": False, "upper": True, "lower": False}
+    scene_counts = {item["scene_joint_count"] for item in manifests.values()}
+    assert len(scene_counts) == 1
+    assert next(iter(scene_counts)) == 133
+
+    for region, manifest in manifests.items():
+        assert manifest["region"] == region
+        assert manifest["scene_joint_mapping_complete"] is True
+        assert manifest["legacy_rig_ready"] is True
+        assert manifest["legacy_required_joint_count"] == 11
+        assert manifest["joint_position_name_gate_passed"] is expected_custom_gate[region]
+        assert manifest["skin_joint_count"] <= 110
+        assert manifest["skin_joint_count"] >= 11
+        assert manifest["max_influences"] <= 4
+        assert manifest["max_bind_identity_error"] < 2e-4
+        assert manifest["max_weight_sum_error"] < 1e-4
+        assert manifest["viewer_import_verified"] is False
+
+    acceptance = {
+        "schema_version": 1,
+        "regions": manifests,
+        "all_regions_scene_joint_count_consistent": True,
+        "all_regions_legacy_skin_rig_ready": True,
+        "all_regions_within_110_joint_limit": True,
+        "all_regions_within_four_influence_limit": True,
+        "viewer_import_verified": False,
+    }
+    (collada_dir / "region-export-acceptance.json").write_text(
+        json.dumps(acceptance, indent=2, sort_keys=True), encoding="utf-8"
+    )
