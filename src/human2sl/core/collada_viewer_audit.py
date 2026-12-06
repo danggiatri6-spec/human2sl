@@ -1,0 +1,250 @@
+"""Second Life Viewer-oriented validation of exported COLLADA skin controllers.
+
+This is an independent structural audit based on the public LLModelLoader /
+LLFloaterModelPreview parsing contract. It does not emulate the Viewer GPU or
+claim that a model has been uploaded in-world.
+"""
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from human2sl.core.export_engine import COLLADA_NS
+from human2sl.logging_config import ValidationError
+
+
+_NS = {"c": COLLADA_NS}
+
+
+def _required(parent: ET.Element, path: str, label: str) -> ET.Element:
+    node = parent.find(path, _NS)
+    if node is None:
+        raise ValidationError(f"COLLADA Viewer audit: missing {label}.")
+    return node
+
+
+def _tokens(node: ET.Element, label: str) -> list[str]:
+    return (node.text or "").split()
+
+
+def _viewer_matrix(values: list[float]) -> np.ndarray:
+    """Reconstruct LLMatrix4 using LLModelLoader's indexed float-array read."""
+    if len(values) != 16 or not np.all(np.isfinite(values)):
+        raise ValidationError("COLLADA Viewer audit: matrix must contain 16 finite values.")
+    matrix = np.empty((4, 4), dtype=np.float64)
+    for i in range(4):
+        for j in range(4):
+            matrix[i, j] = values[i + j * 4]
+    return matrix
+
+
+def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
+    """Validate skin source links, Viewer matrix decoding, and vertex index streams."""
+    path = Path(dae_path)
+    if not path.is_file():
+        raise ValidationError(f"COLLADA Viewer audit: file not found: {path}")
+    root = ET.parse(path).getroot()
+    controllers = root.findall(".//c:library_controllers/c:controller", _NS)
+    if not controllers:
+        return {"skinned": False, "controller_count": 0}
+
+    visual_scene = _required(root, "c:library_visual_scenes/c:visual_scene", "visual_scene")
+    node_by_id = {
+        node.attrib["id"]: node
+        for node in visual_scene.findall(".//c:node", _NS)
+        if node.attrib.get("id")
+    }
+    reports: list[dict[str, Any]] = []
+
+    for controller in controllers:
+        skin = _required(controller, "c:skin", "controller skin")
+        geometry_ref = skin.attrib.get("source", "").lstrip("#")
+        if not geometry_ref:
+            raise ValidationError("COLLADA Viewer audit: skin has no geometry source.")
+        geometry = next(
+            (g for g in root.findall(".//c:library_geometries/c:geometry", _NS)
+             if g.attrib.get("id") == geometry_ref),
+            None,
+        )
+        if geometry is None:
+            raise ValidationError(f"COLLADA Viewer audit: missing geometry '{geometry_ref}'.")
+        position_accessor = _required(
+            geometry, ".//c:source/c:technique_common/c:accessor", "position accessor"
+        )
+        vertex_count = int(position_accessor.attrib["count"])
+
+        source_by_id = {
+            source.attrib["id"]: source
+            for source in skin.findall("c:source", _NS)
+            if source.attrib.get("id")
+        }
+        joints = _required(skin, "c:joints", "joints element")
+        joint_inputs = {
+            item.attrib.get("semantic"): item.attrib.get("source", "").lstrip("#")
+            for item in joints.findall("c:input", _NS)
+        }
+        joint_source = source_by_id.get(joint_inputs.get("JOINT", ""))
+        ibm_source = source_by_id.get(joint_inputs.get("INV_BIND_MATRIX", ""))
+        if joint_source is None or ibm_source is None:
+            raise ValidationError("COLLADA Viewer audit: JOINT or INV_BIND_MATRIX source is unresolved.")
+
+        name_array = _required(joint_source, "c:Name_array", "JOINT Name_array")
+        joint_names = _tokens(name_array, "JOINT Name_array")
+        declared_joint_count = int(name_array.attrib.get("count", "-1"))
+        joint_accessor = _required(joint_source, "c:technique_common/c:accessor", "JOINT accessor")
+        if declared_joint_count != len(joint_names) or int(joint_accessor.attrib["count"]) != len(joint_names):
+            raise ValidationError("COLLADA Viewer audit: JOINT Name_array/accessor count mismatch.")
+        if not joint_names or len(set(joint_names)) != len(joint_names):
+            raise ValidationError("COLLADA Viewer audit: JOINT names must be non-empty and unique.")
+
+        ibm_array = _required(ibm_source, "c:float_array", "inverse bind float_array")
+        ibm_values = np.asarray([float(x) for x in _tokens(ibm_array, "inverse bind array")], dtype=np.float64)
+        ibm_count = int(ibm_array.attrib.get("count", "-1"))
+        ibm_accessor = _required(ibm_source, "c:technique_common/c:accessor", "inverse bind accessor")
+        if ibm_count != ibm_values.size or ibm_values.size != len(joint_names) * 16:
+            raise ValidationError("COLLADA Viewer audit: inverse bind array count does not match JOINT count.")
+        if int(ibm_accessor.attrib["count"]) != len(joint_names) or int(ibm_accessor.attrib.get("stride", "1")) != 16:
+            raise ValidationError("COLLADA Viewer audit: inverse bind accessor count/stride mismatch.")
+        ibm_matrices = [
+            _viewer_matrix(ibm_values[i * 16:(i + 1) * 16].tolist())
+            for i in range(len(joint_names))
+        ]
+
+        instance = next(
+            (item for item in visual_scene.findall(".//c:instance_controller", _NS)
+             if item.attrib.get("url", "").lstrip("#") == controller.attrib.get("id")),
+            None,
+        )
+        if instance is None:
+            raise ValidationError("COLLADA Viewer audit: controller is not instantiated in visual_scene.")
+        skeleton_refs = [(_node.text or "").strip().lstrip("#")
+                         for _node in instance.findall("c:skeleton", _NS)]
+        if not skeleton_refs or any(ref not in node_by_id for ref in skeleton_refs):
+            raise ValidationError("COLLADA Viewer audit: instance_controller skeleton root is missing.")
+
+        joint_node_by_sid: dict[str, ET.Element] = {}
+        for skeleton_ref in skeleton_refs:
+            root_node = node_by_id[skeleton_ref]
+            for node in [root_node, *root_node.findall(".//c:node", _NS)]:
+                sid = node.attrib.get("sid")
+                if sid:
+                    if sid in joint_node_by_sid and joint_node_by_sid[sid] is not node:
+                        raise ValidationError(f"COLLADA Viewer audit: duplicate JOINT sid '{sid}' under skeleton roots.")
+                    joint_node_by_sid[sid] = node
+        missing_nodes = [name for name in joint_names if name not in joint_node_by_sid]
+        if missing_nodes:
+            raise ValidationError(
+                "COLLADA Viewer audit: JOINT names do not resolve to skeleton node sid: "
+                + ", ".join(missing_nodes[:10])
+            )
+
+        global_cache: dict[int, np.ndarray] = {}
+        def world_matrix(node: ET.Element) -> np.ndarray:
+            key = id(node)
+            if key in global_cache:
+                return global_cache[key]
+            matrix_el = node.find("c:matrix", _NS)
+            local = np.eye(4, dtype=np.float64)
+            if matrix_el is not None:
+                raw = [float(x) for x in _tokens(matrix_el, "joint node matrix")]
+                local = _viewer_matrix(raw)
+            parent = next(
+                (candidate for candidate in visual_scene.iter("{" + COLLADA_NS + "}node")
+                 if node in list(candidate.findall("c:node", _NS))),
+                None,
+            )
+            result = world_matrix(parent) @ local if parent is not None else local
+            global_cache[key] = result
+            return result
+
+        bind_errors = []
+        for index, name in enumerate(joint_names):
+            identity_error = float(np.max(np.abs(ibm_matrices[index] @ world_matrix(joint_node_by_sid[name]) - np.eye(4))))
+            bind_errors.append(identity_error)
+        max_bind_error = max(bind_errors, default=0.0)
+        if max_bind_error > 2e-4:
+            raise ValidationError(
+                f"COLLADA Viewer audit: inverse-bind × decoded joint-world matrix is not identity "
+                f"(max error {max_bind_error:.6g})."
+            )
+
+        vertex_weights = _required(skin, "c:vertex_weights", "vertex_weights")
+        if int(vertex_weights.attrib.get("count", "-1")) != vertex_count:
+            raise ValidationError("COLLADA Viewer audit: vertex_weights count differs from geometry position count.")
+        inputs = vertex_weights.findall("c:input", _NS)
+        offsets: dict[str, int] = {}
+        sources: dict[str, ET.Element] = {}
+        for item in inputs:
+            semantic = item.attrib.get("semantic", "")
+            if semantic in offsets:
+                raise ValidationError(f"COLLADA Viewer audit: duplicate vertex_weights input '{semantic}'.")
+            offsets[semantic] = int(item.attrib.get("offset", "-1"))
+            sources[semantic] = source_by_id.get(item.attrib.get("source", "").lstrip("#"))
+        if "JOINT" not in offsets or "WEIGHT" not in offsets or sources["WEIGHT"] is None:
+            raise ValidationError("COLLADA Viewer audit: vertex_weights needs valid JOINT and WEIGHT inputs.")
+        if offsets["JOINT"] < 0 or offsets["WEIGHT"] < 0 or offsets["JOINT"] == offsets["WEIGHT"]:
+            raise ValidationError("COLLADA Viewer audit: invalid or overlapping JOINT/WEIGHT offsets.")
+        stride = max(offsets.values()) + 1
+        vcount_node = _required(vertex_weights, "c:vcount", "vertex_weights vcount")
+        v_node = _required(vertex_weights, "c:v", "vertex_weights v")
+        vcounts = [int(x) for x in _tokens(vcount_node, "vcount")]
+        packed = [int(x) for x in _tokens(v_node, "v")]
+        if len(vcounts) != vertex_count or any(value < 1 or value > 4 for value in vcounts):
+            raise ValidationError("COLLADA Viewer audit: vcount must contain 1–4 influences per geometry vertex.")
+        if sum(vcounts) * stride != len(packed):
+            raise ValidationError("COLLADA Viewer audit: vcount and interleaved v stream length disagree.")
+
+        weight_array = _required(sources["WEIGHT"], "c:float_array", "weight float_array")
+        weight_values = np.asarray([float(x) for x in _tokens(weight_array, "weight array")], dtype=np.float64)
+        if int(weight_array.attrib.get("count", "-1")) != weight_values.size or not np.all(np.isfinite(weight_values)):
+            raise ValidationError("COLLADA Viewer audit: weight float_array count or values are invalid.")
+        joint_offset, weight_offset = offsets["JOINT"], offsets["WEIGHT"]
+        cursor = 0
+        max_influences = 0
+        max_weight_sum_error = 0.0
+        for vertex_index, influence_count in enumerate(vcounts):
+            positive_total = 0.0
+            positive_count = 0
+            for _ in range(influence_count):
+                pair = packed[cursor:cursor + stride]
+                cursor += stride
+                joint_index, weight_index = pair[joint_offset], pair[weight_offset]
+                if joint_index < -1 or joint_index >= len(joint_names):
+                    raise ValidationError(f"COLLADA Viewer audit: vertex {vertex_index} has invalid JOINT index {joint_index}.")
+                if weight_index < 0 or weight_index >= len(weight_values):
+                    raise ValidationError(f"COLLADA Viewer audit: vertex {vertex_index} has invalid WEIGHT index {weight_index}.")
+                value = float(weight_values[weight_index])
+                if value < 0.0:
+                    raise ValidationError(f"COLLADA Viewer audit: vertex {vertex_index} has a negative weight.")
+                if joint_index != -1 and value > 0.0:
+                    positive_total += value
+                    positive_count += 1
+            if positive_count == 0 or abs(positive_total - 1.0) > 1e-4:
+                raise ValidationError(
+                    f"COLLADA Viewer audit: vertex {vertex_index} has non-normalized positive influences "
+                    f"(sum={positive_total:.7g})."
+                )
+            max_influences = max(max_influences, positive_count)
+            max_weight_sum_error = max(max_weight_sum_error, abs(positive_total - 1.0))
+
+        reports.append({
+            "controller": controller.attrib.get("id", ""),
+            "geometry": geometry_ref,
+            "vertex_count": vertex_count,
+            "joint_count": len(joint_names),
+            "max_positive_influences": max_influences,
+            "max_bind_identity_error": max_bind_error,
+            "max_weight_sum_error": max_weight_sum_error,
+            "skeleton_roots": skeleton_refs,
+            "viewer_matrix_decode": "LLModelLoader float-array index order",
+        })
+
+    return {
+        "skinned": True,
+        "controller_count": len(reports),
+        "controllers": reports,
+        "viewer_import_verified": False,
+    }
