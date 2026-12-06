@@ -82,10 +82,6 @@ def build_viewer_joint_palette(
     missing = [name for name in requested if name not in skeleton.bones]
     if missing:
         raise ValidationError(f"Mesh references missing skeleton joints: {missing[:8]}")
-    for name in requested:
-        if skeleton.bones[name].parent is None:
-            raise ValidationError(f"Root bone '{name}' cannot be a mesh skin joint.")
-
     requested_set = set(requested)
     entries: list[ViewerJointRenderEntry] = []
     for bone in skeleton.traverse_preorder():
