@@ -1,5 +1,6 @@
 import json
 import os
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
@@ -233,7 +234,7 @@ def test_real_makehuman_head_upper_lower_weight_diagnostics(region, target_path,
         asset_name=f"{region}_phase4d10",
     ))
     validate_collada_dae(dae_path)
-    dae_root = __import__("xml.etree.ElementTree", fromlist=["ElementTree"]).parse(dae_path).getroot()
+    dae_root = ET.parse(dae_path).getroot()
     ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
     joint_array = dae_root.find(
         f".//c:Name_array[@id='{region}_phase4d10_skin_joints_arr']", ns
