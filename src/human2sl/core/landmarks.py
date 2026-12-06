@@ -268,19 +268,23 @@ def extract_geometric_landmarks(
         if len(waist_band) >= 4:
             _add("waist_front", waist_band[int(np.argmax(waist_band[:, 0]))], 0.85)
             _add("waist_back", waist_band[int(np.argmin(waist_band[:, 0]))], 0.85)
+            _add("waist_left", waist_band[int(np.argmax(waist_band[:, 1]))], 0.85)
+            _add("waist_right", waist_band[int(np.argmin(waist_band[:, 1]))], 0.85)
 
-        l_foot_pts = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] > 0)]
-        r_foot_pts = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] < 0)]
-        l_foot = l_foot_pts.mean(axis=0) if len(l_foot_pts) else pos[int(np.argmin(pos[:, 2]))]
-        r_foot = r_foot_pts.mean(axis=0) if len(r_foot_pts) else pos[int(np.argmin(pos[:, 2]))]
-        _add("left_foot", l_foot, 0.85)
-        _add("right_foot", r_foot, 0.85)
+        hip_band = pos[(pos[:, 2] >= bmin[2] + 0.72 * dz) & (pos[:, 2] <= bmin[2] + 0.88 * dz)]
+        if len(hip_band) >= 4:
+            _add("left_hip", hip_band[int(np.argmax(hip_band[:, 1]))], 0.85)
+            _add("right_hip", hip_band[int(np.argmin(hip_band[:, 1]))], 0.85)
+            l_but = hip_band[hip_band[:, 1] > 0.02]
+            r_but = hip_band[hip_band[:, 1] < -0.02]
+            if len(l_but):
+                _add("buttock_left", l_but[int(np.argmin(l_but[:, 0]))], 0.80)
+            if len(r_but):
+                _add("buttock_right", r_but[int(np.argmin(r_but[:, 0]))], 0.80)
 
-        hip_z = bmin[2] + 0.85 * dz
-        l_hip = np.array([0.0, 0.25 * dy, hip_z], dtype=np.float32)
-        r_hip = np.array([0.0, -0.25 * dy, hip_z], dtype=np.float32)
-        _add("left_hip", l_hip, 0.75)
-        _add("right_hip", r_hip, 0.75)
+        groin_band = pos[(pos[:, 2] >= bmin[2] + 0.55 * dz) & (pos[:, 2] <= bmin[2] + 0.82 * dz) & (np.abs(pos[:, 1]) <= 0.03)]
+        if len(groin_band):
+            _add("groin_center", groin_band[int(np.argmin(groin_band[:, 2]))], 0.80)
 
         for side, sign in (("left", 1.0), ("right", -1.0)):
             knee_band = pos[(np.abs(pos[:, 2] - (bmin[2] + 0.45 * dz)) <= 0.05 * dz) & (pos[:, 1] * sign > 0.01)]
@@ -293,6 +297,12 @@ def extract_geometric_landmarks(
                 _add(f"{side}_ankle", ank_band.mean(axis=0), 0.75)
             else:
                 lset.unreliable_landmarks.append(f"{side}_ankle")
+
+            foot_pts = pos[(pos[:, 2] <= bmin[2] + 0.06 * dz) & (pos[:, 1] * sign > 0.01)]
+            if len(foot_pts) >= 2:
+                _add(f"{side}_foot", foot_pts.mean(axis=0), 0.85)
+                _add(f"{side}_toe", foot_pts[int(np.argmax(foot_pts[:, 0]))], 0.85)
+                _add(f"{side}_heel", foot_pts[int(np.argmin(foot_pts[:, 0]))], 0.85)
         return lset
 
     raise ValidationError(f"Unsupported landmark region: '{region}'")
