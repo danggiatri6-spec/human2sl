@@ -120,3 +120,24 @@ def test_transfer_allows_explicit_resolution_of_reused_source(tmp_path):
     )
     assert result.bone_names[result.vertex_bone_indices[0, 0]] == "mChest"
     assert report.vertices_fallback_to_root == 0
+
+
+def test_parser_rejects_non_numeric_weight(tmp_path):
+    path = tmp_path / "bad.mhw"
+    path.write_text(json.dumps({"weights": {"bone": [[0, "not-a-number"]]}}), encoding="utf-8")
+    with pytest.raises(ValidationError, match="non-numeric"):
+        load_makehuman_weights(path, vertex_count=1)
+
+
+def test_transfer_rejects_override_to_unrelated_existing_bone(tmp_path):
+    path = tmp_path / "source.mhw"
+    path.write_text(json.dumps({"weights": {"spine01": [[0, 1.0]]}}), encoding="utf-8")
+    source = load_makehuman_weights(path, 1)
+    mapping = _mapping({
+        "mChest": (("spine01",), "anatomical_position"),
+        "mSpine4": (("spine01",), "anatomical_position"),
+    })
+    with pytest.raises(ValidationError, match="declared targets"):
+        transfer_makehuman_weights_to_bento(
+            source, mapping, source_to_target_overrides={"spine01": "mPelvis"}
+        )
