@@ -34,6 +34,70 @@ def _tokens(node: ET.Element, label: str) -> list[str]:
     return (node.text or "").split()
 
 
+def _validate_viewer_vertex_weight_layout(inputs: list[ET.Element]) -> None:
+    """Enforce the packed pair layout hard-coded by LLDAELoader's v-stream reader."""
+    layout = {
+        (item.attrib.get("semantic", ""), int(item.attrib.get("offset", "-1")))
+        for item in inputs
+    }
+    if len(inputs) != 2 or layout != {("JOINT", 0), ("WEIGHT", 1)}:
+        raise ValidationError(
+            "COLLADA Viewer audit: LLDAELoader reads each v-stream influence as "
+            "packed [JOINT, WEIGHT] pairs; exactly JOINT offset=0 and WEIGHT "
+            "offset=1 are supported."
+        )
+
+
+def _read_geometry_positions(geometry: ET.Element, expected_count: int) -> np.ndarray:
+    """Read the POSITION stream that LLDAELoader turns into position-keyed weights."""
+    vertices = _required(geometry, "c:mesh/c:vertices", "geometry vertices")
+    position_inputs = [
+        item for item in vertices.findall("c:input", _NS)
+        if item.attrib.get("semantic") == "POSITION"
+    ]
+    if len(position_inputs) != 1:
+        raise ValidationError("COLLADA Viewer audit: geometry must expose exactly one POSITION input.")
+    source_id = position_inputs[0].attrib.get("source", "").lstrip("#")
+    source = next(
+        (item for item in geometry.findall("c:mesh/c:source", _NS)
+         if item.attrib.get("id") == source_id),
+        None,
+    )
+    if source is None:
+        raise ValidationError("COLLADA Viewer audit: geometry POSITION source is unresolved.")
+    array = _required(source, "c:float_array", "geometry POSITION float_array")
+    accessor = _required(source, "c:technique_common/c:accessor", "geometry POSITION accessor")
+    count = int(accessor.attrib.get("count", "-1"))
+    stride = int(accessor.attrib.get("stride", "1"))
+    values = np.asarray([float(value) for value in _tokens(array, "POSITION array")], dtype=np.float64)
+    if (count != expected_count or stride < 3 or values.size != count * stride
+            or int(array.attrib.get("count", "-1")) != values.size
+            or not np.all(np.isfinite(values))):
+        raise ValidationError("COLLADA Viewer audit: POSITION array/accessor dimensions or values are invalid.")
+    return values.reshape((count, stride))[:, :3].astype(np.float32)
+
+
+def _validate_viewer_position_weight_aliasing(
+    positions: np.ndarray,
+    signatures: list[tuple[tuple[int, float], ...]],
+) -> None:
+    """Reject coincident positions whose distinct weights would overwrite in LLModel's map."""
+    points = np.asarray(positions, dtype=np.float32)
+    if points.ndim != 2 or points.shape[1] != 3 or len(points) != len(signatures):
+        raise ValidationError("COLLADA Viewer audit: position/weight signature counts do not agree.")
+    first_for_position: dict[tuple[float, float, float], int] = {}
+    for index, point in enumerate(points):
+        key = tuple(float(value) for value in point)
+        previous = first_for_position.get(key)
+        if previous is not None and signatures[previous] != signatures[index]:
+            raise ValidationError(
+                "COLLADA Viewer audit: coincident POSITION vertices "
+                f"{previous} and {index} have different skin weights; "
+                "LLDAELoader stores weights by position and one entry would overwrite the other."
+            )
+        first_for_position.setdefault(key, index)
+
+
 def _viewer_matrix(values: list[float]) -> np.ndarray:
     """Reconstruct LLMatrix4 using LLModelLoader's indexed float-array read."""
     if len(values) != 16 or not np.all(np.isfinite(values)):
@@ -93,6 +157,7 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
             geometry, ".//c:source/c:technique_common/c:accessor", "position accessor"
         )
         vertex_count = int(position_accessor.attrib["count"])
+        geometry_positions = _read_geometry_positions(geometry, vertex_count)
 
         source_by_id = {
             source.attrib["id"]: source
@@ -234,7 +299,8 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
             raise ValidationError("COLLADA Viewer audit: vertex_weights needs the skin JOINT source and a valid WEIGHT source.")
         if any(offset < 0 for offset in offsets.values()) or len(set(offsets.values())) != len(offsets):
             raise ValidationError("COLLADA Viewer audit: input offsets must be nonnegative and unique.")
-        stride = max(offsets.values()) + 1
+        _validate_viewer_vertex_weight_layout(inputs)
+        stride = 2
         vcount_node = _required(vertex_weights, "c:vcount", "vertex_weights vcount")
         v_node = _required(vertex_weights, "c:v", "vertex_weights v")
         vcounts = [int(x) for x in _tokens(vcount_node, "vcount")]
@@ -255,9 +321,11 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
         cursor = 0
         max_influences = 0
         max_weight_sum_error = 0.0
+        vertex_weight_signatures: list[tuple[tuple[int, float], ...]] = []
         for vertex_index, influence_count in enumerate(vcounts):
             positive_total = 0.0
             positive_count = 0
+            positive_pairs: list[tuple[int, float]] = []
             for _ in range(influence_count):
                 pair = packed[cursor:cursor + stride]
                 cursor += stride
@@ -276,6 +344,7 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
                 if joint_index != -1 and value > 0.0:
                     positive_total += value
                     positive_count += 1
+                    positive_pairs.append((joint_index, value))
             if positive_count == 0 or abs(positive_total - 1.0) > 1e-4:
                 raise ValidationError(
                     f"COLLADA Viewer audit: vertex {vertex_index} has non-normalized positive influences "
@@ -283,6 +352,13 @@ def audit_collada_skin_for_viewer(dae_path: str | Path) -> dict[str, Any]:
                 )
             max_influences = max(max_influences, positive_count)
             max_weight_sum_error = max(max_weight_sum_error, abs(positive_total - 1.0))
+            normalized_pairs = [
+                (joint, round(float(np.float32(np.float32(weight) * np.float32(1.0 / positive_total))), 6))
+                for joint, weight in sorted(positive_pairs, key=lambda pair: -pair[1])
+            ]
+            vertex_weight_signatures.append(tuple(normalized_pairs))
+
+        _validate_viewer_position_weight_aliasing(geometry_positions, vertex_weight_signatures)
 
         reports.append({
             "controller": controller.attrib.get("id", ""),
