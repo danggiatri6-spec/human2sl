@@ -105,12 +105,40 @@ def _feather_blend_points(
         accum_delta[y0 : y1 + 1, x0 : x1 + 1] += diff * falloff[..., None]
         accum_w[y0 : y1 + 1, x0 : x1 + 1] += falloff
 
-    active = accum_w > 1e-5
+    active = (accum_w > 1e-5) & (out[..., 3] > 0)
     # Normalize when multiple seam samples overlap while capping total blend by strength
     weight_norm = np.maximum(accum_w[active], 1.0)[..., None]
     out[active, :3] += accum_delta[active] / weight_norm
     out[protected_mask] = pixels[protected_mask].astype(np.float32)
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _sample_nearest_opaque(
+    pixels: NDArray[np.uint8],
+    px: NDArray[np.int32],
+    py: NDArray[np.int32],
+    radius: int = 3,
+) -> Tuple[NDArray[np.float32], NDArray[np.bool_]]:
+    """Sample RGB at (px, py), falling back to nearest opaque pixel within radius."""
+    h, w, _ = pixels.shape
+    rgb = np.zeros((px.shape[0], 3), dtype=np.float32)
+    valid = np.zeros(px.shape[0], dtype=bool)
+    for i in range(px.shape[0]):
+        x, y = int(px[i]), int(py[i])
+        if pixels[y, x, 3] > 128:
+            rgb[i] = pixels[y, x, :3].astype(np.float32)
+            valid[i] = True
+            continue
+        x0, x1 = max(0, x - radius), min(w - 1, x + radius)
+        y0, y1 = max(0, y - radius), min(h - 1, y + radius)
+        patch = pixels[y0 : y1 + 1, x0 : x1 + 1]
+        ys, xs = np.where(patch[..., 3] > 128)
+        if len(ys):
+            d2 = (xs + x0 - x) ** 2 + (ys + y0 - y) ** 2
+            k = int(np.argmin(d2))
+            rgb[i] = patch[ys[k], xs[k], :3].astype(np.float32)
+            valid[i] = True
+    return rgb, valid
 
 
 def fuse_neck_seam(
@@ -136,19 +164,30 @@ def fuse_neck_seam(
     h_px, h_py = _uv_to_pixel(head_seam_uvs, head_texture.width, head_texture.height)
     b_px, b_py = _uv_to_pixel(body_seam_uvs, body_texture.width, body_texture.height)
 
-    h_rgb_before = head_texture.pixels[h_py, h_px, :3].astype(np.float32)
-    b_rgb_before = body_texture.pixels[b_py, b_px, :3].astype(np.float32)
-    before_diffs = np.linalg.norm(h_rgb_before - b_rgb_before, axis=1)
+    h_rgb_before, h_ok = _sample_nearest_opaque(head_texture.pixels, h_px, h_py)
+    b_rgb_before, b_ok = _sample_nearest_opaque(body_texture.pixels, b_px, b_py)
+    both_ok = h_ok & b_ok
+    if np.any(both_ok):
+        h_px_ok, h_py_ok = h_px[both_ok], h_py[both_ok]
+        b_px_ok, b_py_ok = b_px[both_ok], b_py[both_ok]
+        h_rgb_use = h_rgb_before[both_ok]
+        b_rgb_use = b_rgb_before[both_ok]
+    else:
+        h_px_ok, h_py_ok = h_px, h_py
+        b_px_ok, b_py_ok = b_px, b_py
+        h_rgb_use = head_texture.pixels[h_py, h_px, :3].astype(np.float32)
+        b_rgb_use = body_texture.pixels[b_py, b_px, :3].astype(np.float32)
 
-    midpoint_rgb = 0.5 * (h_rgb_before + b_rgb_before)
+    before_diffs = np.linalg.norm(h_rgb_use - b_rgb_use, axis=1)
+    midpoint_rgb = 0.5 * (h_rgb_use + b_rgb_use)
 
     head_prot = _build_protected_mask(head_texture.width, head_texture.height, protected_regions)
     body_prot = np.zeros((body_texture.height, body_texture.width), dtype=bool)
 
     new_head_pixels = _feather_blend_points(
         head_texture.pixels,
-        h_px,
-        h_py,
+        h_px_ok,
+        h_py_ok,
         midpoint_rgb,
         head_prot,
         fusion_strength,
@@ -156,16 +195,16 @@ def fuse_neck_seam(
     )
     new_body_pixels = _feather_blend_points(
         body_texture.pixels,
-        b_px,
-        b_py,
+        b_px_ok,
+        b_py_ok,
         midpoint_rgb,
         body_prot,
         fusion_strength,
         feather_width_px,
     )
 
-    h_rgb_after = new_head_pixels[h_py, h_px, :3].astype(np.float32)
-    b_rgb_after = new_body_pixels[b_py, b_px, :3].astype(np.float32)
+    h_rgb_after, _ = _sample_nearest_opaque(new_head_pixels, h_px_ok, h_py_ok)
+    b_rgb_after, _ = _sample_nearest_opaque(new_body_pixels, b_px_ok, b_py_ok)
     after_diffs = np.linalg.norm(h_rgb_after - b_rgb_after, axis=1)
 
     # Side-by-side comparison: left = original head, right = fused head

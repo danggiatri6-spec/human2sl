@@ -298,16 +298,18 @@ def run_full_avatar_skin_pipeline(
                 | ((uv_c[:, 0] > 0.70) & (uv_c[:, 1] < 0.145))
             )
 
+        cos_min = 0.0 if rname == "head" else 0.25
+        max_dist = 0.12 if rname == "lower" else 0.10
         res1 = bake_texture_3d(
             real_skin, pose.normalized_mesh, sl_m, rname,
-            target_size=1024, max_distance_m=0.10, min_normal_cos=0.0,
+            target_size=1024, max_distance_m=max_dist, min_normal_cos=cos_min,
             valid_source_faces=valid_src, padding_iterations=8,
             island_mask=isl_1024, protected_mask=p1024,
             keep_native_blank_transparent=True, enable_trace=True,
         )
         res2 = bake_texture_3d(
             real_skin, pose.normalized_mesh, sl_m, rname,
-            target_size=2048, max_distance_m=0.10, min_normal_cos=0.0,
+            target_size=2048, max_distance_m=max_dist, min_normal_cos=cos_min,
             valid_source_faces=valid_src, padding_iterations=10,
             island_mask=isl_2048, protected_mask=p2048,
             keep_native_blank_transparent=True, enable_trace=True,

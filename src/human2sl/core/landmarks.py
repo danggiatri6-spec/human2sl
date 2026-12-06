@@ -237,7 +237,9 @@ def extract_geometric_landmarks(
         _add("neck", neck_band.mean(axis=0) if len(neck_band) else pos[int(np.argmax(pos[:, 2]))], 0.90)
         waist_band = pos[pos[:, 2] <= bmin[2] + 0.08 * dz]
         _add("waist_center", waist_band.mean(axis=0) if len(waist_band) else pos[int(np.argmin(pos[:, 2]))], 0.90)
-        chest_band = pos[(pos[:, 2] >= bmin[2] + 0.55 * dz) & (pos[:, 2] <= bmin[2] + 0.72 * dz) & (np.abs(pos[:, 1]) <= 0.15 * dy)]
+        chest_band = pos[(pos[:, 2] >= bmin[2] + 0.55 * dz) & (pos[:, 2] <= bmin[2] + 0.72 * dz) & (np.abs(pos[:, 1]) <= 0.03)]
+        if not len(chest_band):
+            chest_band = pos[(pos[:, 2] >= bmin[2] + 0.55 * dz) & (pos[:, 2] <= bmin[2] + 0.72 * dz) & (np.abs(pos[:, 1]) <= 0.15 * dy)]
         if len(chest_band):
             _add("chest_center", chest_band[int(np.argmax(chest_band[:, 0]))], 0.85)
             _add("back_center", chest_band[int(np.argmin(chest_band[:, 0]))], 0.85)
@@ -266,8 +268,11 @@ def extract_geometric_landmarks(
         waist_band = pos[pos[:, 2] >= bmax[2] - 0.06 * dz]
         _add("waist", waist_band.mean(axis=0) if len(waist_band) else pos[int(np.argmax(pos[:, 2]))], 0.90)
         if len(waist_band) >= 4:
-            _add("waist_front", waist_band[int(np.argmax(waist_band[:, 0]))], 0.85)
-            _add("waist_back", waist_band[int(np.argmin(waist_band[:, 0]))], 0.85)
+            waist_mid = waist_band[np.abs(waist_band[:, 1]) <= 0.03]
+            if not len(waist_mid):
+                waist_mid = waist_band
+            _add("waist_front", waist_mid[int(np.argmax(waist_mid[:, 0]))], 0.85)
+            _add("waist_back", waist_mid[int(np.argmin(waist_mid[:, 0]))], 0.85)
             _add("waist_left", waist_band[int(np.argmax(waist_band[:, 1]))], 0.85)
             _add("waist_right", waist_band[int(np.argmin(waist_band[:, 1]))], 0.85)
 
