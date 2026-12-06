@@ -96,6 +96,95 @@ def _signed_yz_angle(vec_a: NDArray[np.float32], vec_b: NDArray[np.float32]) -> 
     return float(np.arctan2(cross, dot))
 
 
+def _laplacian_shrinkwrap(
+    mh_pos: NDArray[np.float32],
+    mh_faces: NDArray[np.int32],
+    sl_mesh: MeshData,
+    iterations: int = 3,
+    pull_weight: float = 0.45,
+    smooth_weight: float = 0.30,
+    max_dist: float = 0.06,
+    min_cos: float = 0.20,
+    enforce_lr_side: bool = True,
+    exclude_small_sl_islands: bool = False,
+) -> NDArray[np.float32]:
+    """Laplacian-regularized non-rigid surface shrinkwrap from mh_pos onto sl_mesh."""
+    from human2sl.core.head_uv_diagnostics import compute_uv_islands
+    from human2sl.core.texture_remap import _closest_points_batch, _outward_normals
+
+    sl_f = sl_mesh.face_vertex_indices
+    if exclude_small_sl_islands and sl_mesh.has_uvs and sl_mesh.face_uv_indices is not None:
+        islands, f2i = compute_uv_islands(sl_mesh)
+        keep_ids = [idx for idx, isl in enumerate(islands) if len(isl) >= 100]
+        if keep_ids:
+            keep_mask = np.isin(f2i, keep_ids)
+            if np.any(keep_mask):
+                sl_f = sl_f[keep_mask]
+
+    sa = sl_mesh.positions[sl_f[:, 0]]
+    sb = sl_mesh.positions[sl_f[:, 1]]
+    sc = sl_mesh.positions[sl_f[:, 2]]
+    s_cent = (sa + sb + sc) / 3.0
+    sn, _ = _outward_normals(sl_mesh.positions, sl_f)
+
+    # Precompute undirected edges for fast umbrella Laplacian
+    e01 = mh_faces[:, [0, 1]]
+    e12 = mh_faces[:, [1, 2]]
+    e20 = mh_faces[:, [2, 0]]
+    edges = np.vstack([e01, e12, e20, e01[:, ::-1], e12[:, ::-1], e20[:, ::-1]])
+    u_idx, v_idx = edges[:, 0], edges[:, 1]
+    deg = np.zeros(mh_pos.shape[0], dtype=np.float32)
+    np.add.at(deg, u_idx, 1.0)
+    deg = np.maximum(deg, 1.0)
+
+    pos = mh_pos.astype(np.float32, copy=True)
+    k = min(12, sa.shape[0])
+    max_d2 = max_dist * max_dist
+    n_v = pos.shape[0]
+
+    for _ in range(iterations):
+        _, vn = _outward_normals(pos, mh_faces)
+        target = pos.copy()
+        ok_all = np.zeros(n_v, dtype=bool)
+        for s in range(0, n_v, 512):
+            e = min(n_v, s + 512)
+            c = e - s
+            d2c = np.sum((pos[s:e, None, :] - s_cent[None, :, :]) ** 2, axis=2)
+            cand = np.argpartition(d2c, k - 1, axis=1)[:, :k]
+            flat = cand.reshape(-1)
+            pts = np.repeat(pos[s:e], k, axis=0)
+            bary, d2 = _closest_points_batch(pts, sa[flat], sb[flat], sc[flat])
+            dots = np.sum(np.repeat(vn[s:e], k, axis=0) * sn[flat], axis=1)
+            valid = (dots >= min_cos) & (d2 <= max_d2)
+            if enforce_lr_side:
+                py = pts[:, 1]
+                sy = s_cent[flat, 1]
+                valid &= (np.abs(py) <= 0.015) | (py * sy >= -0.005)
+            d2m = np.where(valid, d2, np.inf).reshape(c, k)
+            bi = np.argmin(d2m, axis=1)
+            bd = d2m[np.arange(c), bi]
+            ok = np.isfinite(bd)
+            if np.any(ok):
+                win_b = bary.reshape(c, k, 3)[np.arange(c)[ok], bi[ok]]
+                win_t = cand[np.arange(c)[ok], bi[ok]]
+                q = (
+                    win_b[:, 0:1] * sa[win_t]
+                    + win_b[:, 1:2] * sb[win_t]
+                    + win_b[:, 2:3] * sc[win_t]
+                )
+                target[s:e][ok] = q
+                ok_all[s:e] = ok
+
+        pos[ok_all] = (1.0 - pull_weight) * pos[ok_all] + pull_weight * target[ok_all]
+        # Umbrella Laplacian smoothing pass
+        nbr_sum = np.zeros_like(pos)
+        np.add.at(nbr_sum, u_idx, pos[v_idx])
+        nbr_avg = nbr_sum / deg[:, None]
+        pos = (1.0 - smooth_weight) * pos + smooth_weight * nbr_avg
+
+    return pos.astype(np.float32)
+
+
 def normalize_pose_to_sl(
     mh_mesh: MeshData,
     sl_mesh: MeshData,
@@ -121,8 +210,14 @@ def normalize_pose_to_sl(
     arm_deg = (0.0, 0.0)
 
     if region == "head":
-        ctrl, w, v = _fit_tps_3d(src_pts, dst_pts, reg=1e-4)
+        ctrl, w, v = _fit_tps_3d(src_pts, dst_pts, reg=5e-4)
         new_pos = _eval_tps_3d(new_pos, ctrl, w, v)
+        new_pos = _laplacian_shrinkwrap(
+            new_pos, mh_mesh.face_vertex_indices, sl_mesh,
+            iterations=3, pull_weight=0.45, smooth_weight=0.30,
+            max_dist=0.04, min_cos=0.20, enforce_lr_side=True,
+            exclude_small_sl_islands=True,
+        )
     elif region == "upper":
         # 1. Align torso center/scale first using neck, waist_center, chest_center
         mh_sh_l = lm_mh.points["left_shoulder"].position
@@ -164,11 +259,21 @@ def normalize_pose_to_sl(
         )
         lm_after_arm = extract_geometric_landmarks(temp_mesh, "upper", CoordinateSystem.SL_Z_UP)
         _, src2, dst2 = lm_after_arm.get_paired_arrays(lm_sl, min_confidence=0.5)
-        ctrl, w, v = _fit_tps_3d(src2, dst2, reg=5e-3)
+        ctrl, w, v = _fit_tps_3d(src2, dst2, reg=3e-3)
         new_pos = _eval_tps_3d(new_pos, ctrl, w, v)
+        new_pos = _laplacian_shrinkwrap(
+            new_pos, mh_mesh.face_vertex_indices, sl_mesh,
+            iterations=3, pull_weight=0.45, smooth_weight=0.30,
+            max_dist=0.06, min_cos=0.25, enforce_lr_side=True,
+        )
     elif region == "lower":
-        ctrl, w, v = _fit_tps_3d(src_pts, dst_pts, reg=5e-3)
+        ctrl, w, v = _fit_tps_3d(src_pts, dst_pts, reg=3e-3)
         new_pos = _eval_tps_3d(new_pos, ctrl, w, v)
+        new_pos = _laplacian_shrinkwrap(
+            new_pos, mh_mesh.face_vertex_indices, sl_mesh,
+            iterations=3, pull_weight=0.45, smooth_weight=0.30,
+            max_dist=0.07, min_cos=0.25, enforce_lr_side=True,
+        )
 
     norm_mesh = MeshData(
         name=f"{mh_mesh.name}_pose_norm",

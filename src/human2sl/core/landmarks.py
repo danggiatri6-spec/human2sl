@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -102,6 +103,108 @@ class LandmarkSet:
         return matched, np.vstack(a_list).astype(np.float32), np.vstack(b_list).astype(np.float32)
 
 
+def _boundary_vertices(mesh: MeshData) -> NDArray[np.int32]:
+    """Return vertex indices lying on open topological boundary edges."""
+    ec: Counter[Tuple[int, int]] = Counter()
+    for f in mesh.face_vertex_indices:
+        a, b, c = int(f[0]), int(f[1]), int(f[2])
+        for u, v in ((a, b), (b, c), (c, a)):
+            ec[(min(u, v), max(u, v))] += 1
+    bv = {u for (u, _), cnt in ec.items() if cnt == 1} | {v for (_, v), cnt in ec.items() if cnt == 1}
+    return np.array(sorted(bv), dtype=np.int32)
+
+
+def _detect_head_eye_mouth_rims(mesh: MeshData) -> Tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """Detect exact eyelid rim and lip rim 3D points on MakeHuman or SL head meshes."""
+    pos = mesh.positions
+    bmin, bmax = pos.min(axis=0), pos.max(axis=0)
+    dz = max(float(bmax[2] - bmin[2]), 1e-4)
+    cx = float(0.5 * (bmin[0] + bmax[0]))
+
+    # Case 1: MakeHuman head with internal eye/mouth UV islands stitched to skin
+    if mesh.has_uvs and mesh.face_uv_indices is not None and mesh.face_count > 3000:
+        uv_c = mesh.uvs[mesh.face_uv_indices].mean(axis=1)
+        eye_f = (uv_c[:, 0] < 0.20) & (uv_c[:, 1] > 0.40) & (uv_c[:, 1] < 0.65)
+        mouth_f = (uv_c[:, 0] > 0.70) & (uv_c[:, 1] < 0.145)
+        if np.any(eye_f) and np.any(mouth_f):
+            skin_f = ~(eye_f | mouth_f)
+            skin_v = set(mesh.face_vertex_indices[skin_f].ravel().tolist())
+            eye_v = set(mesh.face_vertex_indices[eye_f].ravel().tolist())
+            mouth_v = set(mesh.face_vertex_indices[mouth_f].ravel().tolist())
+            e_rim = sorted(skin_v & eye_v)
+            m_rim = sorted(skin_v & mouth_v)
+            if len(e_rim) >= 8 and len(m_rim) >= 8:
+                return pos[np.array(e_rim, dtype=np.int32)], pos[np.array(m_rim, dtype=np.int32)]
+
+    # Case 2: Second Life head with open eye-slit & mouth-slit boundary loops
+    bv = _boundary_vertices(mesh)
+    if len(bv) == 0:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.float32)
+    bp = pos[bv]
+    eye_pts = bp[
+        (bp[:, 0] > cx)
+        & (np.abs(bp[:, 1]) >= 0.012)
+        & (np.abs(bp[:, 1]) <= 0.065)
+        & (bp[:, 2] >= bmin[2] + 0.42 * dz)
+        & (bp[:, 2] <= bmin[2] + 0.72 * dz)
+    ]
+    mouth_pts = bp[
+        (bp[:, 0] > cx + 0.02)
+        & (np.abs(bp[:, 1]) <= 0.045)
+        & (bp[:, 2] >= bmin[2] + 0.20 * dz)
+        & (bp[:, 2] <= bmin[2] + 0.36 * dz)
+    ]
+    return eye_pts, mouth_pts
+
+
+def _symmetrize_landmarks(lset: LandmarkSet) -> LandmarkSet:
+    """Enforce exact Y=0 on midline landmarks and strict L/R symmetry on bilateral pairs."""
+    midline = {
+        "crown", "forehead", "nose_bridge", "nose_tip", "mouth_center", "mouth_upper", "mouth_lower",
+        "chin", "back_of_head", "occiput_upper", "occiput_lower", "neck", "neck_center",
+        "neck_front", "neck_back", "chest_center", "back_center", "navel",
+        "waist", "waist_center", "waist_front", "waist_back", "groin_center",
+    }
+    for name in midline:
+        if name in lset.points:
+            lp = lset.points[name]
+            p = lp.position.copy()
+            p[1] = 0.0
+            lset.points[name] = LandmarkPoint(
+                name=lp.name, position=p, region=lp.region, source=lp.source,
+                confidence=lp.confidence, coordinate_system=lp.coordinate_system,
+            )
+
+    paired_done = set()
+    for name in list(lset.points.keys()):
+        if name in paired_done:
+            continue
+        other = None
+        if name.startswith("left_"):
+            other = "right_" + name[5:]
+        elif name.endswith("_left"):
+            other = name[:-5] + "_right"
+        if other and other in lset.points:
+            lp_l = lset.points[name]
+            lp_r = lset.points[other]
+            x = 0.5 * (float(lp_l.position[0]) + float(lp_r.position[0]))
+            y = 0.5 * (abs(float(lp_l.position[1])) + abs(float(lp_r.position[1])))
+            z = 0.5 * (float(lp_l.position[2]) + float(lp_r.position[2]))
+            lset.points[name] = LandmarkPoint(
+                name=lp_l.name, position=np.array([x, y, z], dtype=np.float32),
+                region=lp_l.region, source=lp_l.source, confidence=lp_l.confidence,
+                coordinate_system=lp_l.coordinate_system,
+            )
+            lset.points[other] = LandmarkPoint(
+                name=lp_r.name, position=np.array([x, -y, z], dtype=np.float32),
+                region=lp_r.region, source=lp_r.source, confidence=lp_r.confidence,
+                coordinate_system=lp_r.coordinate_system,
+            )
+            paired_done.add(name)
+            paired_done.add(other)
+    return lset
+
+
 def extract_geometric_landmarks(
     mesh: MeshData,
     region: str,
@@ -177,19 +280,42 @@ def extract_geometric_landmarks(
             _add("neck_left", neck_band[int(np.argmax(neck_band[:, 1]))], 0.85)
             _add("neck_right", neck_band[int(np.argmin(neck_band[:, 1]))], 0.85)
 
-        # Eye centers (deepest socket in front upper-mid face)
-        for side, sign in (("left_eye_center", 1.0), ("right_eye_center", -1.0)):
-            eye_band = pos[
-                (pos[:, 2] >= bmin[2] + 0.52 * dz)
-                & (pos[:, 2] <= bmin[2] + 0.65 * dz)
-                & (pos[:, 1] * sign >= 0.015)
-                & (pos[:, 1] * sign <= 0.055)
-                & (pos[:, 0] > cx)
-            ]
-            if len(eye_band):
-                _add(side, eye_band[int(np.argmin(eye_band[:, 0]))], 0.80)
+        # Exact eye-rim & mouth-rim landmarks (from UV island border on MH or open loop on SL)
+        eye_rim, mouth_rim = _detect_head_eye_mouth_rims(mesh)
+        for side, sign in (("left", 1.0), ("right", -1.0)):
+            side_eye = eye_rim[eye_rim[:, 1] * sign > 0.005] if len(eye_rim) else np.zeros((0, 3), dtype=np.float32)
+            if len(side_eye) >= 4:
+                inner_pt = side_eye[int(np.argmin(np.abs(side_eye[:, 1])))]
+                outer_pt = side_eye[int(np.argmax(np.abs(side_eye[:, 1])))]
+                top_pt = side_eye[int(np.argmax(side_eye[:, 2]))]
+                bot_pt = side_eye[int(np.argmin(side_eye[:, 2]))]
+                eye_c = side_eye.mean(axis=0)
+                _add(f"{side}_eye_center", eye_c, 0.95)
+                _add(f"{side}_eye_inner", inner_pt, 0.95)
+                _add(f"{side}_eye_outer", outer_pt, 0.95)
+                _add(f"{side}_eye_top", top_pt, 0.90)
+                _add(f"{side}_eye_bottom", bot_pt, 0.90)
+                # Eyebrow directly above eye center on forehead surface
+                brow_z = float(top_pt[2]) + 0.075 * dz
+                brow_band = pos[
+                    (np.abs(pos[:, 2] - brow_z) <= 0.03 * dz)
+                    & (np.abs(pos[:, 1] - float(eye_c[1])) <= 0.015)
+                    & (pos[:, 0] > cx)
+                ]
+                if len(brow_band):
+                    _add(f"{side}_brow", brow_band[int(np.argmax(brow_band[:, 0]))], 0.85)
             else:
-                lset.unreliable_landmarks.append(side)
+                eye_band = pos[
+                    (pos[:, 2] >= bmin[2] + 0.52 * dz)
+                    & (pos[:, 2] <= bmin[2] + 0.65 * dz)
+                    & (pos[:, 1] * sign >= 0.015)
+                    & (pos[:, 1] * sign <= 0.055)
+                    & (pos[:, 0] > cx)
+                ]
+                if len(eye_band):
+                    _add(f"{side}_eye_center", eye_band[int(np.argmin(eye_band[:, 0]))], 0.80)
+                else:
+                    lset.unreliable_landmarks.append(f"{side}_eye_center")
 
         # Nose bridge (saddle between eyes, restricted to midline)
         bridge_band = pos[(pos[:, 2] >= bmin[2] + 0.54 * dz) & (pos[:, 2] <= bmin[2] + 0.64 * dz) & (np.abs(pos[:, 1]) <= 0.005) & (pos[:, 0] > cx)]
@@ -211,26 +337,31 @@ def extract_geometric_landmarks(
             else:
                 lset.unreliable_landmarks.append(side)
 
-        # Mouth center & corners
-        mouth_band = pos[(pos[:, 2] >= bmin[2] + 0.22 * dz) & (pos[:, 2] <= bmin[2] + 0.36 * dz) & (np.abs(pos[:, 1]) <= 0.012) & (pos[:, 0] > cx)]
-        if len(mouth_band):
-            m_pt = mouth_band[int(np.argmax(mouth_band[:, 0]))]
-            _add("mouth_center", m_pt, 0.80)
-            for side, sign in (("left_mouth_corner", 1.0), ("right_mouth_corner", -1.0)):
-                mc_band = pos[
-                    (np.abs(pos[:, 2] - m_pt[2]) <= 0.012)
-                    & (pos[:, 1] * sign >= 0.018)
-                    & (pos[:, 1] * sign <= 0.032)
-                    & (pos[:, 0] > cx)
-                ]
-                if len(mc_band):
-                    _add(side, mc_band.mean(axis=0), 0.75)
-                else:
-                    lset.unreliable_landmarks.append(side)
+        # Mouth center & corners (from exact lip rim when available)
+        if len(mouth_rim) >= 6:
+            _add("mouth_center", mouth_rim.mean(axis=0), 0.90)
+            _add("left_mouth_corner", mouth_rim[int(np.argmax(mouth_rim[:, 1]))], 0.90)
+            _add("right_mouth_corner", mouth_rim[int(np.argmin(mouth_rim[:, 1]))], 0.90)
         else:
-            lset.unreliable_landmarks.extend(["mouth_center", "left_mouth_corner", "right_mouth_corner"])
+            mouth_band = pos[(pos[:, 2] >= bmin[2] + 0.22 * dz) & (pos[:, 2] <= bmin[2] + 0.36 * dz) & (np.abs(pos[:, 1]) <= 0.012) & (pos[:, 0] > cx)]
+            if len(mouth_band):
+                m_pt = mouth_band[int(np.argmax(mouth_band[:, 0]))]
+                _add("mouth_center", m_pt, 0.80)
+                for side, sign in (("left_mouth_corner", 1.0), ("right_mouth_corner", -1.0)):
+                    mc_band = pos[
+                        (np.abs(pos[:, 2] - m_pt[2]) <= 0.012)
+                        & (pos[:, 1] * sign >= 0.018)
+                        & (pos[:, 1] * sign <= 0.032)
+                        & (pos[:, 0] > cx)
+                    ]
+                    if len(mc_band):
+                        _add(side, mc_band.mean(axis=0), 0.75)
+                    else:
+                        lset.unreliable_landmarks.append(side)
+            else:
+                lset.unreliable_landmarks.extend(["mouth_center", "left_mouth_corner", "right_mouth_corner"])
 
-        return lset
+        return _symmetrize_landmarks(lset)
 
     if region == "upper":
         neck_band = pos[pos[:, 2] >= bmax[2] - 0.08 * dz]
@@ -243,6 +374,27 @@ def extract_geometric_landmarks(
         if len(chest_band):
             _add("chest_center", chest_band[int(np.argmax(chest_band[:, 0]))], 0.85)
             _add("back_center", chest_band[int(np.argmin(chest_band[:, 0]))], 0.85)
+
+        # Symmetric bilateral nipples (front chest local X-maxima) & midline navel
+        for side, sign in (("left_nipple", 1.0), ("right_nipple", -1.0)):
+            nip_band = pos[
+                (pos[:, 1] * sign >= 0.05)
+                & (pos[:, 1] * sign <= 0.15)
+                & (pos[:, 2] >= bmin[2] + 0.45 * dz)
+                & (pos[:, 2] <= bmin[2] + 0.75 * dz)
+                & (pos[:, 0] > 0.02)
+            ]
+            if len(nip_band):
+                _add(side, nip_band[int(np.argmax(nip_band[:, 0]))], 0.90)
+
+        navel_band = pos[
+            (np.abs(pos[:, 1]) <= 0.02)
+            & (pos[:, 2] >= bmin[2] + 0.15 * dz)
+            & (pos[:, 2] <= bmin[2] + 0.42 * dz)
+            & (pos[:, 0] > 0.0)
+        ]
+        if len(navel_band):
+            _add("navel", navel_band[int(np.argmin(navel_band[:, 0]))], 0.80)
 
         l_wrist = pos[int(np.argmax(pos[:, 1]))]
         r_wrist = pos[int(np.argmin(pos[:, 1]))]
@@ -262,7 +414,7 @@ def extract_geometric_landmarks(
             _add("right_armpit", np.array([r_sh[0], r_sh[1] * 0.85, sh_z - 0.12 * dz], dtype=np.float32), 0.70)
         else:
             lset.unreliable_landmarks.extend(["left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_armpit", "right_armpit"])
-        return lset
+        return _symmetrize_landmarks(lset)
 
     if region == "lower":
         waist_band = pos[pos[:, 2] >= bmax[2] - 0.06 * dz]
@@ -292,11 +444,17 @@ def extract_geometric_landmarks(
             _add("groin_center", groin_band[int(np.argmin(groin_band[:, 2]))], 0.80)
 
         for side, sign in (("left", 1.0), ("right", -1.0)):
+            thigh_band = pos[(np.abs(pos[:, 2] - (bmin[2] + 0.62 * dz)) <= 0.04 * dz) & (pos[:, 1] * sign > 0.01)]
+            if len(thigh_band):
+                _add(f"{side}_thigh_mid", thigh_band.mean(axis=0), 0.75)
             knee_band = pos[(np.abs(pos[:, 2] - (bmin[2] + 0.45 * dz)) <= 0.05 * dz) & (pos[:, 1] * sign > 0.01)]
             if len(knee_band):
                 _add(f"{side}_knee", knee_band.mean(axis=0), 0.75)
             else:
                 lset.unreliable_landmarks.append(f"{side}_knee")
+            calf_band = pos[(np.abs(pos[:, 2] - (bmin[2] + 0.28 * dz)) <= 0.04 * dz) & (pos[:, 1] * sign > 0.01)]
+            if len(calf_band):
+                _add(f"{side}_calf", calf_band.mean(axis=0), 0.75)
             ank_band = pos[(np.abs(pos[:, 2] - (bmin[2] + 0.10 * dz)) <= 0.04 * dz) & (pos[:, 1] * sign > 0.01)]
             if len(ank_band):
                 _add(f"{side}_ankle", ank_band.mean(axis=0), 0.75)
@@ -308,7 +466,7 @@ def extract_geometric_landmarks(
                 _add(f"{side}_foot", foot_pts.mean(axis=0), 0.85)
                 _add(f"{side}_toe", foot_pts[int(np.argmax(foot_pts[:, 0]))], 0.85)
                 _add(f"{side}_heel", foot_pts[int(np.argmin(foot_pts[:, 0]))], 0.85)
-        return lset
+        return _symmetrize_landmarks(lset)
 
     raise ValidationError(f"Unsupported landmark region: '{region}'")
 

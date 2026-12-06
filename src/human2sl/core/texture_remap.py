@@ -402,7 +402,9 @@ def bake_texture_3d(
     protected_mask: Optional[NDArray[np.bool_]] = None,
     keep_native_blank_transparent: bool = True,
     enable_trace: bool = False,
-    k_vert: int = 12,
+    k_vert: int = 24,
+    enforce_lr_side: bool = True,
+    exclude_small_target_islands: bool = False,
 ) -> TextureRemapResult:
     """Bake source_texture onto target_mesh UV space via per-pixel 3D surface projection."""
     if target_size <= 0:
@@ -454,7 +456,16 @@ def bake_texture_3d(
 
     sl_f = target_mesh.face_vertex_indices
     sl_fuv = target_mesh.face_uv_indices
-    for ti in range(target_mesh.face_count):
+    target_face_indices = np.arange(target_mesh.face_count, dtype=np.int32)
+    if exclude_small_target_islands:
+        from human2sl.core.head_uv_diagnostics import compute_uv_islands
+
+        t_islands, t_f2i = compute_uv_islands(target_mesh)
+        keep_ids = [idx for idx, isl in enumerate(t_islands) if len(isl) >= 100]
+        if keep_ids:
+            target_face_indices = np.where(np.isin(t_f2i, keep_ids))[0].astype(np.int32)
+
+    for ti in target_face_indices:
         t_uv = target_mesh.uvs[sl_fuv[ti]]
         px = t_uv[:, 0] * (target_size - 1)
         py = (1.0 - t_uv[:, 1]) * (target_size - 1)
@@ -493,14 +504,20 @@ def bake_texture_3d(
         cand = np.unique(vert_knn[v_idx].ravel())
         nc = len(cand)
         npix = len(pts)
+        pts_rep = np.repeat(pts, nc, axis=0)
         dots = np.sum(np.repeat(nrm, nc, axis=0) * np.tile(mh_fn[cand], (npix, 1)), axis=1)
         bary, d2 = _closest_points_batch(
-            np.repeat(pts, nc, axis=0),
+            pts_rep,
             np.tile(mh_v0[cand], (npix, 1)),
             np.tile(mh_v1[cand], (npix, 1)),
             np.tile(mh_v2[cand], (npix, 1)),
         )
-        d2 = np.where((dots >= min_normal_cos) & (d2 <= max_d2), d2, 1e9)
+        valid_mask = (dots >= min_normal_cos) & (d2 <= max_d2)
+        if enforce_lr_side:
+            py_s = pts_rep[:, 1]
+            cy_s = np.tile(mh_cent[cand, 1], npix)
+            valid_mask &= (np.abs(py_s) <= 0.015) | (py_s * cy_s >= -0.005)
+        d2 = np.where(valid_mask, d2, 1e9)
         d2_mat = d2.reshape(npix, nc)
         best_k = np.argmin(d2_mat, axis=1)
         ok = d2_mat[np.arange(npix), best_k] < 1e8

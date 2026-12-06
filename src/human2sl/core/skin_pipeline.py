@@ -306,6 +306,7 @@ def run_full_avatar_skin_pipeline(
             valid_source_faces=valid_src, padding_iterations=8,
             island_mask=isl_1024, protected_mask=p1024,
             keep_native_blank_transparent=True, enable_trace=True,
+            k_vert=24, enforce_lr_side=True, exclude_small_target_islands=(rname == "head"),
         )
         res2 = bake_texture_3d(
             real_skin, pose.normalized_mesh, sl_m, rname,
@@ -313,6 +314,7 @@ def run_full_avatar_skin_pipeline(
             valid_source_faces=valid_src, padding_iterations=10,
             island_mask=isl_2048, protected_mask=p2048,
             keep_native_blank_transparent=True, enable_trace=True,
+            k_vert=24, enforce_lr_side=True, exclude_small_target_islands=(rname == "head"),
         )
         raw_1024[rname] = res1.remapped_texture
         raw_2048[rname] = res2.remapped_texture
@@ -344,37 +346,55 @@ def run_full_avatar_skin_pipeline(
         lower_luma_diff_after=abs(_luma(l_aft) - _luma(h_rgb)),
     )
 
-    # Neck seam (Head <-> Upper)
+    # Neck seam (Head <-> Upper), paired by exact 3D nearest-neighbor boundary positions
     h_nv = np.where(sl_meshes["head"].positions[:, 2] <= sl_meshes["head"].positions[:, 2].min() + 0.015)[0]
     u_nv = np.where(sl_meshes["upper"].positions[:, 2] >= sl_meshes["upper"].positions[:, 2].max() - 0.015)[0]
-    nn = min(len(h_nv), len(u_nv), 32)
+    if len(h_nv) > 0 and len(u_nv) > 0:
+        d_nu = np.linalg.norm(
+            sl_meshes["head"].positions[h_nv][:, None, :] - sl_meshes["upper"].positions[u_nv][None, :, :],
+            axis=2,
+        )
+        u_match = u_nv[np.argmin(d_nu, axis=1)]
+        nn = min(len(h_nv), 32)
+        h_seam_uvs = np.clip(sl_meshes["head"].uvs[h_nv[:nn]], 0.01, 0.99).astype(np.float32)
+        u_seam_uvs = np.clip(sl_meshes["upper"].uvs[u_match[:nn]], 0.01, 0.99).astype(np.float32)
+    else:
+        nn = min(len(h_nv), len(u_nv), 32)
+        h_seam_uvs = np.clip(sl_meshes["head"].uvs[h_nv[:nn]], 0.01, 0.99).astype(np.float32)
+        u_seam_uvs = np.clip(sl_meshes["upper"].uvs[u_nv[:nn]], 0.01, 0.99).astype(np.float32)
+
     neck_res_1024 = fuse_neck_seam(
-        raw_1024["head"], cal_u_1024,
-        np.clip(sl_meshes["head"].uvs[h_nv[:nn]], 0.01, 0.99).astype(np.float32),
-        np.clip(sl_meshes["upper"].uvs[u_nv[:nn]], 0.01, 0.99).astype(np.float32),
+        raw_1024["head"], cal_u_1024, h_seam_uvs, u_seam_uvs,
         fusion_strength=0.6, feather_width_px=8, protected_regions=specs["head"][4],
     )
     neck_res_2048 = fuse_neck_seam(
-        raw_2048["head"], cal_u_2048,
-        np.clip(sl_meshes["head"].uvs[h_nv[:nn]], 0.01, 0.99).astype(np.float32),
-        np.clip(sl_meshes["upper"].uvs[u_nv[:nn]], 0.01, 0.99).astype(np.float32),
+        raw_2048["head"], cal_u_2048, h_seam_uvs, u_seam_uvs,
         fusion_strength=0.6, feather_width_px=16, protected_regions=specs["head"][4],
     )
 
-    # Waist seam (Upper <-> Lower)
+    # Waist seam (Upper <-> Lower), paired by exact 3D nearest-neighbor boundary positions
     u_wv = np.where(sl_meshes["upper"].positions[:, 2] <= sl_meshes["upper"].positions[:, 2].min() + 0.015)[0]
     l_wv = np.where(sl_meshes["lower"].positions[:, 2] >= sl_meshes["lower"].positions[:, 2].max() - 0.015)[0]
-    nw = min(len(u_wv), len(l_wv), 32)
+    if len(u_wv) > 0 and len(l_wv) > 0:
+        d_wl = np.linalg.norm(
+            sl_meshes["upper"].positions[u_wv][:, None, :] - sl_meshes["lower"].positions[l_wv][None, :, :],
+            axis=2,
+        )
+        l_match = l_wv[np.argmin(d_wl, axis=1)]
+        nw = min(len(u_wv), 32)
+        uw_seam_uvs = np.clip(sl_meshes["upper"].uvs[u_wv[:nw]], 0.01, 0.99).astype(np.float32)
+        lw_seam_uvs = np.clip(sl_meshes["lower"].uvs[l_match[:nw]], 0.01, 0.99).astype(np.float32)
+    else:
+        nw = min(len(u_wv), len(l_wv), 32)
+        uw_seam_uvs = np.clip(sl_meshes["upper"].uvs[u_wv[:nw]], 0.01, 0.99).astype(np.float32)
+        lw_seam_uvs = np.clip(sl_meshes["lower"].uvs[l_wv[:nw]], 0.01, 0.99).astype(np.float32)
+
     waist_res_1024 = fuse_neck_seam(
-        neck_res_1024.body_texture, cal_l_1024,
-        np.clip(sl_meshes["upper"].uvs[u_wv[:nw]], 0.01, 0.99).astype(np.float32),
-        np.clip(sl_meshes["lower"].uvs[l_wv[:nw]], 0.01, 0.99).astype(np.float32),
+        neck_res_1024.body_texture, cal_l_1024, uw_seam_uvs, lw_seam_uvs,
         fusion_strength=0.6, feather_width_px=8,
     )
     waist_res_2048 = fuse_neck_seam(
-        neck_res_2048.body_texture, cal_l_2048,
-        np.clip(sl_meshes["upper"].uvs[u_wv[:nw]], 0.01, 0.99).astype(np.float32),
-        np.clip(sl_meshes["lower"].uvs[l_wv[:nw]], 0.01, 0.99).astype(np.float32),
+        neck_res_2048.body_texture, cal_l_2048, uw_seam_uvs, lw_seam_uvs,
         fusion_strength=0.6, feather_width_px=16,
     )
 
