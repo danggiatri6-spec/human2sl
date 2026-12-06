@@ -54,6 +54,8 @@ def test_diagnostic_report_is_json_compatible_and_contains_group_counts():
     assert report["schema_version"] == 1
     assert report["fanout_groups"][0]["unresolved_vertex_indices"] == [2]
     assert report["fanout_groups"][0]["ambiguous_vertices"] == 1
+    assert "nearest_distance_median_m" in report["fanout_groups"][0]
+    assert "nearest_target_bone_counts" in report["fanout_groups"][0]
     assert report["summary"]["max_weight_sum_error_recomputed"] == 0.0
     json.dumps(report)
 
