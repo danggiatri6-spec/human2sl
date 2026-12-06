@@ -1,0 +1,100 @@
+"""Phase 4A Tests: Official SL Bento Skeleton (133 bones), Hierarchy, Matrices, and MH Mapping."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from human2sl.core.coordinate_engine import CoordinateSystem, Transform3D
+from human2sl.core.mesh_engine import load_obj
+from human2sl.core.skeleton_engine import (
+    BentoBone,
+    BentoSkeleton,
+    convert_skeleton_coordinate_system,
+    load_makehuman_skeleton,
+    load_sl_bento_skeleton,
+    validate_skeleton_for_sl,
+)
+from human2sl.core.skeleton_mapping import map_makehuman_to_sl_skeleton
+from human2sl.logging_config import ValidationError
+
+SL_SKEL_XML = Path("assets/reference/sl_avatar/avatar_skeleton.xml")
+MH_DATA = Path(r"C:\Users\Administrator\3d-gen\vendor\mh\makehuman\data")
+REAL_BASE_OBJ = MH_DATA / "3dobjs" / "base.obj"
+REAL_MHSKEL = MH_DATA / "rigs" / "default.mhskel"
+
+
+@pytest.mark.skipif(not SL_SKEL_XML.is_file(), reason="Official avatar_skeleton.xml not present")
+def test_official_sl_bento_skeleton_count_hierarchy_and_matrices(tmp_path: Path) -> None:
+    skel = load_sl_bento_skeleton(SL_SKEL_XML)
+    assert skel.bone_count == 133
+    assert len(skel.collision_volumes) == 26
+    assert skel.root_bone == "mPelvis"
+    assert validate_skeleton_for_sl(skel) == []
+
+    # Verify Bento extended groups exist
+    for bname in ("mHandThumb1Left", "mHandPinky3Right", "mFaceJaw", "mTail1", "mWing1Left", "mHindLimb1Left"):
+        assert bname in skel.bones
+
+    # Preorder traversal visits every bone once without cycles
+    ordered = skel.traverse_preorder()
+    assert len(ordered) == 133
+
+    # Global transform of mHead must equal chain product from mPelvis
+    chain = ["mPelvis", "mSpine1", "mSpine2", "mTorso", "mSpine3", "mSpine4", "mChest", "mNeck", "mHead"]
+    mat = np.eye(4, dtype=np.float32)
+    for b in chain:
+        mat = mat @ skel.get_bone(b).local_transform
+    assert np.allclose(mat, skel.get_bone("mHead").global_transform, atol=1e-5)
+
+    # JSON save & reload roundtrip
+    jpath = skel.to_json(tmp_path / "sl_bento.json")
+    reloaded = BentoSkeleton.from_json(jpath)
+    assert reloaded.bone_count == 133
+    assert np.allclose(reloaded.get_bone("mHead").global_transform, mat, atol=1e-5)
+
+
+def test_cycle_and_missing_parent_rejected() -> None:
+    b1 = BentoBone(name="a", parent="b", children=["b"])
+    b2 = BentoBone(name="b", parent="a", children=["a"])
+    bad = BentoSkeleton("bad", "1.0", CoordinateSystem.SL_Z_UP, bones={"a": b1, "b": b2}, root_bone="a")
+    with pytest.raises(ValidationError):
+        bad.validate_hierarchy()
+
+
+@pytest.mark.skipif(
+    not (SL_SKEL_XML.is_file() and REAL_BASE_OBJ.is_file() and REAL_MHSKEL.is_file()),
+    reason="Official SL XML or MakeHuman rig files not present",
+)
+def test_real_makehuman_skeleton_conversion_and_bento_mapping() -> None:
+    sl_skel = load_sl_bento_skeleton(SL_SKEL_XML)
+    mh_base = load_obj(REAL_BASE_OBJ)
+    mh_skel = load_makehuman_skeleton(REAL_MHSKEL, mh_base)
+    assert mh_skel.bone_count == 163
+
+    # Reversible coordinate + unit transform
+    r = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]], dtype=np.float32)
+    tf = Transform3D(r, 0.112, np.zeros(3, dtype=np.float32), CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP)
+    mh_sl = convert_skeleton_coordinate_system(mh_skel, tf)
+    mh_back = convert_skeleton_coordinate_system(mh_sl, tf.inverse())
+    rt_err = max(
+        float(np.linalg.norm(np.array(mh_back.bones[k].world_position) - np.array(mh_skel.bones[k].world_position)))
+        for k in mh_skel.bones
+    )
+    assert rt_err < 1e-4
+
+    # Align root pelvis to mPelvis and map
+    delta = np.array(sl_skel.get_bone("mPelvis").world_position) - np.array(mh_sl.get_bone("root").world_position)
+    tf_aligned = Transform3D(r, 0.112, delta.astype(np.float32), CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP)
+    mh_aligned = convert_skeleton_coordinate_system(mh_skel, tf_aligned)
+
+    res = map_makehuman_to_sl_skeleton(mh_aligned, sl_skel)
+    assert res.mapped_count == 65
+    assert res.unmapped_count == 68
+    assert res.entries["mPelvis"].mapping_method == "direct_name"
+    assert res.entries["mHandThumb1Left"].mapping_method == "direct_name"
+    assert res.entries["mFootLeft"].mapping_method == "multi_source"
+    # Creature bones honestly marked unmappable
+    for creature_bone in ("mTail1", "mWing1Left", "mHindLimb1Left"):
+        assert res.entries[creature_bone].mapping_method == "unmappable"
+        assert res.entries[creature_bone].needs_manual_calibration is True

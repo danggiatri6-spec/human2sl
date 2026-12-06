@@ -6,6 +6,8 @@ from typing import Protocol, Tuple
 
 SL_MAX_BONE_INFLUENCES: int = 4
 SL_SUPPORTED_TEXTURE_SIZES: Tuple[int, ...] = (1024, 2048)
+SL_BENTO_TOTAL_BONES: int = 133
+SL_COLLISION_VOLUME_COUNT: int = 26
 
 # Core Second Life avatar base bones (expanded with full Bento set in Phase 4)
 SL_BASE_BONES: Tuple[str, ...] = (

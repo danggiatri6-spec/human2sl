@@ -12,16 +12,19 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from human2sl.core.models import MeshData, TextureData
+from human2sl.core.skeleton_engine import BentoSkeleton
 from human2sl.core.split_engine import HeadBodySplitResult
 
 
 class GLViewport(QOpenGLWidget):
-    """Independent 3D viewport supporting orbit, pan, zoom, head/body modes, and neck seam."""
+    """Independent 3D viewport supporting orbit, pan, zoom, head/body modes, skeleton, and neck seam."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._mesh: Optional[MeshData] = None
         self._split: Optional[HeadBodySplitResult] = None
+        self._skeleton: Optional[BentoSkeleton] = None
+        self._show_skeleton: bool = True
         self._display_mode: str = "original"  # original | head | body | combined
         self._show_neck_seam: bool = False
 
@@ -62,6 +65,15 @@ class GLViewport(QOpenGLWidget):
 
     def set_show_neck_seam(self, enabled: bool) -> None:
         self._show_neck_seam = enabled
+        self.update()
+
+    def set_skeleton(self, skeleton: Optional[BentoSkeleton]) -> None:
+        """Attach a BentoSkeleton for 3D bone hierarchy rendering."""
+        self._skeleton = skeleton
+        self.update()
+
+    def set_show_skeleton(self, enabled: bool) -> None:
+        self._show_skeleton = enabled
         self.update()
 
     def _frame_mesh(self, mesh: MeshData, zoom_factor: float = 1.6) -> None:
@@ -161,6 +173,9 @@ class GLViewport(QOpenGLWidget):
         elif self._mesh is not None and self._mesh.face_count > 0:
             self._draw_mesh(self._mesh, color=(0.88, 0.85, 0.82))
 
+        if self._show_skeleton and self._skeleton is not None:
+            self._draw_skeleton(self._skeleton)
+
     def _upload_texture(self) -> None:
         if self._gl_tex_id is not None:
             GL.glDeleteTextures([self._gl_tex_id])
@@ -198,6 +213,29 @@ class GLViewport(QOpenGLWidget):
             GL.glVertex3f(-1.25, 0.0, val)
             GL.glVertex3f(1.25, 0.0, val)
         GL.glEnd()
+        GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_skeleton(self, skeleton: BentoSkeleton) -> None:
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glLineWidth(2.0)
+        GL.glColor3f(1.0, 0.85, 0.20)
+        GL.glBegin(GL.GL_LINES)
+        for bone in skeleton.bones.values():
+            if bone.parent is not None and bone.parent in skeleton.bones:
+                p_pos = skeleton.bones[bone.parent].world_position
+                c_pos = bone.world_position
+                GL.glVertex3f(*p_pos)
+                GL.glVertex3f(*c_pos)
+        GL.glEnd()
+
+        GL.glPointSize(5.0)
+        GL.glColor3f(0.20, 0.95, 1.0)
+        GL.glBegin(GL.GL_POINTS)
+        for bone in skeleton.bones.values():
+            GL.glVertex3f(*bone.world_position)
+        GL.glEnd()
+        GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glEnable(GL.GL_LIGHTING)
 
     def _draw_neck_seam(self, split: HeadBodySplitResult) -> None:

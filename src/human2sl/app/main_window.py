@@ -122,6 +122,13 @@ class MainWindow(QMainWindow):
         view_menu.addAction(seam_act)
         toolbar.addAction(seam_act)
 
+        skel_act = QAction("Skeleton", self)
+        skel_act.setCheckable(True)
+        skel_act.setChecked(True)
+        skel_act.toggled.connect(self.viewport.set_show_skeleton)
+        view_menu.addAction(skel_act)
+        toolbar.addAction(skel_act)
+
         toolbar.addSeparator()
 
         for label, preset in [
