@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol, Tuple
 
 SL_MAX_BONE_INFLUENCES: int = 4
+SL_MAX_JOINTS_PER_MESH_OBJECT: int = 110
 SL_SUPPORTED_TEXTURE_SIZES: Tuple[int, ...] = (1024, 2048)
 SL_BENTO_TOTAL_BONES: int = 133
 SL_COLLISION_VOLUME_COUNT: int = 26
