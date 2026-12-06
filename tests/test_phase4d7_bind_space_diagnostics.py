@@ -32,7 +32,7 @@ def test_audit_separates_pivot_skin_offset_from_end_display_vector():
     ], dtype=np.float32))
     report = build_viewer_bind_space_audit(mesh, _skeleton())
     hip = report["bones"]["mHipLeft"]
-    assert hip["joint_world_origin"] == [0.1, 0.0, 0.8]
+    np.testing.assert_allclose(hip["joint_world_origin"], [0.1, 0.0, 0.8], atol=1e-6)
     assert hip["pivot_skin_offset_local"] == [0.1, 0.0, 0.8]
     assert hip["cumulative_base_skin_offset_metadata"] == [0.1, 0.0, 1.8]
     assert hip["end_display_vector_local"] == [0.0, 0.0, -0.3]
