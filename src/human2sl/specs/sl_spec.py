@@ -13,6 +13,14 @@ SL_VIEWER_LEGACY_REQUIRED_JOINTS: Tuple[str, ...] = (
     "mHipRight", "mKneeRight", "mFootRight",
     "mHipLeft", "mKneeLeft", "mFootLeft",
 )
+# Separate 19-joint gate used by Viewer when uploading custom joint positions.
+SL_VIEWER_JOINT_POSITION_REQUIRED_JOINTS: Tuple[str, ...] = (
+    "mPelvis", "mTorso", "mChest", "mNeck", "mHead",
+    "mCollarLeft", "mShoulderLeft", "mElbowLeft", "mWristLeft",
+    "mCollarRight", "mShoulderRight", "mElbowRight", "mWristRight",
+    "mHipRight", "mKneeRight", "mFootRight",
+    "mHipLeft", "mKneeLeft", "mFootLeft",
+)
 SL_SUPPORTED_TEXTURE_SIZES: Tuple[int, ...] = (1024, 2048)
 SL_BENTO_TOTAL_BONES: int = 133
 SL_COLLISION_VOLUME_COUNT: int = 26
