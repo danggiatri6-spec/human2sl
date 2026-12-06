@@ -11,24 +11,35 @@ from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT
 
 
 def _skeleton():
-    names = ["mPelvis", "mTorso", "mChest", "mNeck", "mHead", "unused_joint"]
-    parents = [None, "mPelvis", "mTorso", "mChest", "mNeck", "mHead"]
-    children = {
-        "mPelvis": ["mTorso"], "mTorso": ["mChest"], "mChest": ["mNeck"],
-        "mNeck": ["mHead"], "mHead": ["unused_joint"], "unused_joint": [],
+    parents = {
+        "mPelvis": None,
+        "mTorso": "mPelvis",
+        "mChest": "mTorso",
+        "mNeck": "mChest",
+        "mHead": "mNeck",
+        "mHipRight": "mPelvis",
+        "mKneeRight": "mHipRight",
+        "mFootRight": "mKneeRight",
+        "mHipLeft": "mPelvis",
+        "mKneeLeft": "mHipLeft",
+        "mFootLeft": "mKneeLeft",
+        "unused_joint": "mHead",
     }
+    children = {name: [] for name in parents}
+    for name, parent in parents.items():
+        if parent is not None:
+            children[parent].append(name)
     bones = {
         name: BentoBone(
-            name=name, parent=parents[i], children=children[name],
+            name=name, parent=parents[name], children=children[name],
             bind_position=(0.0, 0.0, float(i) * 0.1),
             pivot=(0.0, 0.0, float(i) * 0.1),
         )
-        for i, name in enumerate(names)
+        for i, name in enumerate(parents)
     }
     rig = BentoSkeleton("export_fixture", "1", CoordinateSystem.SL_Z_UP, bones, "mPelvis")
     rig.recompute_global_transforms()
     return rig
-
 
 def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(tmp_path):
     mesh = MeshData(
@@ -48,7 +59,8 @@ def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(t
     path = export_sl_collada(package)
     audit = audit_collada_skin_for_viewer(path)
     assert audit["skinned"] is True
-    assert audit["controllers"][0]["joint_count"] == 2
+    assert audit["controllers"][0]["joint_count"] == 11
+    assert audit["controllers"][0]["legacy_rig_ready"] is True
     assert audit["controllers"][0]["max_positive_influences"] == 2
     assert audit["controllers"][0]["max_bind_identity_error"] < 2e-4
     assert audit["viewer_import_verified"] is False
@@ -57,8 +69,14 @@ def test_collada_export_writes_compact_joint_names_and_remapped_vertex_indices(t
 
     joint_array = root.find(".//c:Name_array[@id='compact_palette_skin_joints_arr']", ns)
     assert joint_array is not None
-    assert joint_array.attrib["count"] == "2"
-    assert joint_array.text.split() == ["mTorso", "mHead"]
+    assert joint_array.attrib["count"] == "11"
+    joint_names = joint_array.text.split()
+    assert joint_names[:2] == ["mTorso", "mHead"]
+    assert all(name in joint_names for name in (
+        "mPelvis", "mTorso", "mChest", "mNeck", "mHead",
+        "mHipRight", "mKneeRight", "mFootRight",
+        "mHipLeft", "mKneeLeft", "mFootLeft",
+    ))
 
     joint_input = root.find(".//c:vertex_weights/c:input[@semantic='JOINT']", ns)
     assert joint_input is not None
