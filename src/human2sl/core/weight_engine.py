@@ -141,6 +141,8 @@ def compact_weight_palette(
     exactly zero, so they have no deformation effect. No positive influence is
     dropped or altered. Meshes exceeding max_joints are rejected, never truncated.
     """
+    if weights.vertex_bone_weights.ndim == 2 and not np.any(weights.vertex_bone_weights > 0.0):
+        raise ValidationError("Cannot compact an empty skin palette with no positive influences.")
     validate_weights_for_sl(weights)
     if max_joints < 1:
         raise ValidationError("max_joints must be positive.")
