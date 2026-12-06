@@ -154,10 +154,28 @@ def extract_geometric_landmarks(
         if len(forehead_band):
             _add("forehead", forehead_band[int(np.argmax(forehead_band[:, 0]))], 0.85)
 
-        # Back of skull for full 3D cranial envelope
+        # Back of skull (upper & lower occiput) and temples for 3D cranial envelope
         back_band = pos[(pos[:, 2] >= bmin[2] + 0.45 * dz) & (pos[:, 2] <= bmin[2] + 0.70 * dz) & (np.abs(pos[:, 1]) <= 0.20 * dy)]
         if len(back_band):
             _add("back_of_head", back_band[int(np.argmin(back_band[:, 0]))], 0.85)
+        occ_up = pos[(pos[:, 2] >= bmin[2] + 0.70 * dz) & (pos[:, 2] <= bmin[2] + 0.88 * dz) & (np.abs(pos[:, 1]) <= 0.22 * dy)]
+        if len(occ_up):
+            _add("occiput_upper", occ_up[int(np.argmin(occ_up[:, 0]))], 0.85)
+        occ_lo = pos[(pos[:, 2] >= bmin[2] + 0.20 * dz) & (pos[:, 2] <= bmin[2] + 0.44 * dz) & (np.abs(pos[:, 1]) <= 0.22 * dy)]
+        if len(occ_lo):
+            _add("occiput_lower", occ_lo[int(np.argmin(occ_lo[:, 0]))], 0.85)
+
+        for side, sign in (("left_temple", 1.0), ("right_temple", -1.0)):
+            tmp_band = pos[(pos[:, 2] >= bmin[2] + 0.62 * dz) & (pos[:, 2] <= bmin[2] + 0.78 * dz) & (pos[:, 1] * sign > 0.03)]
+            if len(tmp_band):
+                idx_t = int(np.argmax(tmp_band[:, 1]) if sign > 0 else np.argmin(tmp_band[:, 1]))
+                _add(side, tmp_band[idx_t], 0.80)
+
+        if len(neck_band) >= 4:
+            _add("neck_front", neck_band[int(np.argmax(neck_band[:, 0]))], 0.85)
+            _add("neck_back", neck_band[int(np.argmin(neck_band[:, 0]))], 0.85)
+            _add("neck_left", neck_band[int(np.argmax(neck_band[:, 1]))], 0.85)
+            _add("neck_right", neck_band[int(np.argmin(neck_band[:, 1]))], 0.85)
 
         # Eye centers (deepest socket in front upper-mid face)
         for side, sign in (("left_eye_center", 1.0), ("right_eye_center", -1.0)):

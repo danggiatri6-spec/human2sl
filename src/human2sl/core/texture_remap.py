@@ -71,8 +71,11 @@ def _dilate_uv_padding(
     canvas: NDArray[np.uint8],
     mapped_mask: NDArray[np.bool_],
     iterations: int = 4,
+    island_mask: NDArray[np.int32] | None = None,
+    protected_mask: NDArray[np.bool_] | None = None,
+    keep_native_blank_transparent: bool = False,
 ) -> Tuple[NDArray[np.uint8], NDArray[np.bool_]]:
-    """Dilate UV island boundary colors into adjacent empty texels to prevent mipmap seams."""
+    """Dilate UV island boundary colors into empty texels without crossing islands or protected masks."""
     out = canvas.copy()
     filled = mapped_mask.copy()
     h, w, _ = out.shape
@@ -90,10 +93,22 @@ def _dilate_uv_padding(
             tx0, tx1 = max(0, dx), min(w, w + dx)
 
             src_valid = filled[sy0:sy1, sx0:sx1]
+            if island_mask is not None:
+                s_isl = island_mask[sy0:sy1, sx0:sx1]
+                t_isl = island_mask[ty0:ty1, tx0:tx1]
+                if keep_native_blank_transparent:
+                    src_valid = src_valid & (t_isl >= 0) & (s_isl == t_isl)
+                else:
+                    src_valid = src_valid & ((t_isl < 0) | (s_isl == t_isl))
+
             accum[ty0:ty1, tx0:tx1][src_valid] += out[sy0:sy1, sx0:sx1][src_valid]
             count[ty0:ty1, tx0:tx1] += src_valid.astype(np.int32)
 
         new_pixels = (~filled) & (count > 0)
+        if protected_mask is not None:
+            new_pixels &= ~protected_mask
+        if keep_native_blank_transparent and island_mask is not None:
+            new_pixels &= island_mask >= 0
         if not np.any(new_pixels):
             break
         out[new_pixels] = np.clip(accum[new_pixels] / count[new_pixels, None], 0, 255).astype(np.uint8)
@@ -124,6 +139,9 @@ def remap_texture(
     target_size: int = 1024,
     supersample: int = 2,
     padding_iterations: int = 4,
+    island_mask: NDArray[np.int32] | None = None,
+    protected_mask: NDArray[np.bool_] | None = None,
+    keep_native_blank_transparent: bool = False,
 ) -> TextureRemapResult:
     """Remap source_texture into target UV space using triangle barycentric interpolation."""
     if target_size <= 0:
@@ -202,7 +220,12 @@ def remap_texture(
     ).astype(np.uint8)
 
     padded_canvas, filled_mask = _dilate_uv_padding(
-        canvas, mapped_mask, iterations=padding_iterations
+        canvas,
+        mapped_mask,
+        iterations=padding_iterations,
+        island_mask=island_mask,
+        protected_mask=protected_mask,
+        keep_native_blank_transparent=keep_native_blank_transparent,
     )
     hole_mask = _detect_uv_holes(mapped_mask)
 
