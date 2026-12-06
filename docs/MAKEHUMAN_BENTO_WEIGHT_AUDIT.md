@@ -52,8 +52,9 @@ The table also contains multi-source target entries (feet and lip-center mapping
 
 ## Not yet accepted
 
-- The full pytest suite has not been executed in this editing environment.
-- GitHub Actions has not reported a workflow run/status for the latest commit at the time of this report.
+- GitHub Actions run #5 completed successfully: **75 passed, 13 skipped, 6 warnings** (Python 3.11, Ubuntu, full repository test suite).
+- Run: https://github.com/danggiatri6-spec/human2sl/actions/runs/47651954071
+- The real-MHW fixture integration tests are included in that passing run.
 - The 9 collision groups remain blocking; no guessed split table is shipped.
 - Real weight transfer has not yet been connected to the Collada exporter.
 - No SL Viewer import, skinning deformation or animation acceptance has been performed.
