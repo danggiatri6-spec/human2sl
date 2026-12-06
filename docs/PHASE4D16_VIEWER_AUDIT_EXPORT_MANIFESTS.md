@@ -7,7 +7,7 @@ from reporting only mesh size and joint count while hiding the actual checks.
 Each region manifest now includes:
 - complete scene JOINT node count and scene-joint mapping completeness;
 - legacy 11-joint skin-upload readiness and required-joint count;
-- custom 19-joint joint-position name-gate result and missing names;
+- custom 19-joint joint-position scene-skeleton gate result and missing names;
 - maximum inverse-bind/world-transform identity error;
 - maximum per-vertex weight-sum error;
 - observed maximum positive influences;
