@@ -4,6 +4,7 @@ import pytest
 from human2sl.core.models import WeightData
 from human2sl.core.weight_engine import compact_weight_palette
 from human2sl.logging_config import ValidationError
+from human2sl.specs.sl_spec import SL_VIEWER_LEGACY_REQUIRED_JOINTS
 
 
 def test_compacts_unused_bones_and_preserves_positive_influence_semantics():
@@ -95,3 +96,36 @@ def test_duplicate_names_and_invalid_indices_are_rejected():
     )
     with pytest.raises(ValidationError, match="outside"):
         compact_weight_palette(invalid_index)
+
+
+
+def test_required_viewer_legacy_bones_are_appended_without_fake_weights():
+    weights = WeightData(
+        bone_names=["mArmLeft", "mArmRight"],
+        vertex_bone_indices=np.array([[0, 1, 0, 0]], dtype=np.int32),
+        vertex_bone_weights=np.array([[0.6, 0.4, 0.0, 0.0]], dtype=np.float32),
+    )
+    compact, remap = compact_weight_palette(
+        weights, required_bone_names=SL_VIEWER_LEGACY_REQUIRED_JOINTS,
+    )
+    assert compact.bone_names[:2] == ["mArmLeft", "mArmRight"]
+    assert all(name in compact.bone_names for name in SL_VIEWER_LEGACY_REQUIRED_JOINTS)
+    assert len(compact.bone_names) == 13
+    assert remap == {0: 0, 1: 1}
+    np.testing.assert_array_equal(compact.vertex_bone_weights, weights.vertex_bone_weights)
+    assert compact.vertex_bone_indices[0, 0] == 0
+    assert compact.vertex_bone_indices[0, 1] == 1
+
+
+def test_required_viewer_bones_count_toward_110_joint_limit():
+    names = [f"used_{i}" for i in range(100)]
+    weights = WeightData(
+        bone_names=names,
+        vertex_bone_indices=np.arange(100, dtype=np.int32).reshape(100, 1),
+        vertex_bone_weights=np.ones((100, 1), dtype=np.float32),
+    )
+    with pytest.raises(ValidationError, match="including required Viewer rig bones"):
+        compact_weight_palette(
+            weights, max_joints=110,
+            required_bone_names=SL_VIEWER_LEGACY_REQUIRED_JOINTS,
+        )
