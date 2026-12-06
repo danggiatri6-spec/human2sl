@@ -350,6 +350,9 @@ def test_real_region_export_acceptance_manifest_consistency():
         assert manifest["missing_joint_position_scene_names"] == []
         assert manifest["skin_joint_count"] <= 110
         assert manifest["skin_joint_count"] >= 11
+        assert manifest["viewer_avatar_root_entry"] == "__viewer_avatar_root__"
+        assert manifest["viewer_render_entry_count"] == manifest["viewer_pivot_slot_count"]
+        assert manifest["viewer_render_entry_count"] > manifest["skin_joint_count"]
         assert manifest["max_influences"] <= 4
         assert manifest["max_bind_identity_error"] < 2e-4
         assert manifest["max_weight_sum_error"] < 1e-4
@@ -362,6 +365,7 @@ def test_real_region_export_acceptance_manifest_consistency():
         "all_regions_legacy_skin_rig_ready": True,
         "all_regions_within_110_joint_limit": True,
         "all_regions_within_four_influence_limit": True,
+        "all_regions_viewer_root_and_pivot_slots_consistent": True,
         "viewer_import_verified": False,
     }
     (collada_dir / "region-export-acceptance.json").write_text(
