@@ -30,7 +30,8 @@ Added `src/human2sl/core/collada_viewer_audit.py`:
   Viewer importer and verifies inverse-bind × decoded joint-world is identity
   within a small serialization tolerance;
 - resolves each JOINT name to a unique scene-node `sid` under the controller's
-  declared `skeleton` root;
+  declared `skeleton` root, verifies the node `name`, and requires the
+  `matrix sid="transform"` path used by the Viewer joint-translation resolver;
 - checks vertex_weights count against geometry positions;
 - checks offsets, vcount, interleaved v stream length, joint and weight index
   bounds, finite nonnegative weights, 1–4 positive influences, and normalized
@@ -42,7 +43,8 @@ geometry remains valid without a controller.
 ## Tests and real assets
 
 - Synthetic tests verify normal palette decode and reject corrupted inverse
-  bind matrices and malformed vertex-weight streams.
+  bind matrices, malformed vertex-weight streams, and a joint matrix SID that
+  the Viewer joint resolver cannot locate.
 - The pinned MakeHuman → official SL Head/Upper/Lower integration tests export
   real COLLADA files and run this audit on each file.
 - CI manifests now include the audit summary, bind identity error, normalized
