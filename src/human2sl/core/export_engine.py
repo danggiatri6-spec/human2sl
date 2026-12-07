@@ -12,7 +12,7 @@ import numpy as np
 
 from human2sl.core.models import MeshData, SkeletonData, TextureData, WeightData
 from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_sl
-from human2sl.core.texture_engine import save_texture
+from human2sl.core.texture_engine import save_texture, validate_texture_data
 from human2sl.core.weight_engine import compact_weight_palette, validate_weights_for_sl
 from human2sl.logging_config import ExportError
 from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT, SL_SUPPORTED_TEXTURE_SIZES, SL_VIEWER_LEGACY_REQUIRED_JOINTS
@@ -55,6 +55,10 @@ def validate_sl_export_package(package: SLExportPackage) -> ExportValidationResu
         warnings.append("Mesh has no UV coordinates; SL texture mapping will be missing.")
 
     if package.diffuse_texture is not None:
+        try:
+            validate_texture_data(package.diffuse_texture)
+        except Exception as exc:
+            errors.append(f"Texture validation failed: {exc}")
         w, h = package.diffuse_texture.width, package.diffuse_texture.height
         if (w != h) or (w not in SL_SUPPORTED_TEXTURE_SIZES):
             warnings.append(
