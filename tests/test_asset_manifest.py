@@ -69,3 +69,26 @@ def test_manifest_requires_existing_dae(tmp_path):
         pass
     else:
         raise AssertionError("Expected missing DAE to be rejected")
+
+
+def test_manifest_hashes_every_texture_referenced_by_component_dae(tmp_path):
+    package = _package(tmp_path)
+    (tmp_path / "head_diffuse.png").write_bytes(b"head")
+    (tmp_path / "body_diffuse.png").write_bytes(b"body")
+    dae = tmp_path / "head.dae"
+    dae.write_text(
+        '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema">'
+        '<library_images>'
+        '<image id="head"><init_from>head_diffuse.png</init_from></image>'
+        '<image id="body"><init_from>body_diffuse.png</init_from></image>'
+        '</library_images></COLLADA>',
+        encoding="utf-8",
+    )
+
+    payload = json.loads(write_export_manifest(package, dae).read_text(encoding="utf-8"))
+    assert [item["path"] for item in payload["files"]] == [
+        "body_diffuse.png", "head.dae", "head_diffuse.png"
+    ]
+    hashes = {item["path"]: item["sha256"] for item in payload["files"]}
+    assert hashes["head_diffuse.png"] == hashlib.sha256(b"head").hexdigest()
+    assert hashes["body_diffuse.png"] == hashlib.sha256(b"body").hexdigest()
