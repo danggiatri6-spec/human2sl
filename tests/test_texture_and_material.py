@@ -37,3 +37,39 @@ def test_mhmat_and_importer_bundle(tmp_path: Path) -> None:
     assert bundle.material is not None
     assert bundle.diffuse_texture is not None
     assert bundle.diffuse_texture.width == 64
+
+
+def test_save_texture_rejects_grayscale_buffer(tmp_path: Path) -> None:
+    import numpy as np
+    import pytest
+
+    from human2sl.core.models import TextureData
+    from human2sl.logging_config import AssetLoadError
+
+    texture = TextureData(pixels=np.zeros((8, 8), dtype=np.uint8), name="grayscale")
+    with pytest.raises(AssetLoadError, match="shape"):
+        save_texture(texture, tmp_path / "invalid.png")
+
+
+def test_save_texture_rejects_unsupported_channel_count(tmp_path: Path) -> None:
+    import numpy as np
+    import pytest
+
+    from human2sl.core.models import TextureData
+    from human2sl.logging_config import AssetLoadError
+
+    texture = TextureData(pixels=np.zeros((8, 8, 2), dtype=np.uint8), name="two-channel")
+    with pytest.raises(AssetLoadError, match="shape"):
+        save_texture(texture, tmp_path / "invalid.png")
+
+
+def test_save_texture_rejects_non_uint8_pixels(tmp_path: Path) -> None:
+    import numpy as np
+    import pytest
+
+    from human2sl.core.models import TextureData
+    from human2sl.logging_config import AssetLoadError
+
+    texture = TextureData(pixels=np.zeros((8, 8, 4), dtype=np.float32), name="float-rgba")
+    with pytest.raises(AssetLoadError, match="uint8"):
+        save_texture(texture, tmp_path / "invalid.png")
