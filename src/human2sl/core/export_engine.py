@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from human2sl.core.models import MeshData, SkeletonData, TextureData, WeightData
-from human2sl.core.asset_manifest import write_export_manifest
+from human2sl.core.asset_manifest import validate_collada_asset_references, write_export_manifest
 from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_sl
 from human2sl.core.texture_engine import save_texture, validate_texture_data
 from human2sl.core.weight_engine import compact_weight_palette, validate_weights_for_sl
@@ -463,6 +463,7 @@ def export_sl_collada(package: SLExportPackage) -> Path:
     components = _split_skinned_mesh_components(package)
     if len(components) == 1:
         dae_path = _export_sl_collada_single_mesh(package)
+        validate_collada_dae(dae_path)
         write_export_manifest(package, dae_path)
         return dae_path
 
@@ -500,6 +501,10 @@ def validate_collada_dae(dae_path: str | Path) -> None:
     tree = ET.parse(path)
     root = tree.getroot()
     ns = {"c": COLLADA_NS}
+    try:
+        validate_collada_asset_references(path)
+    except (FileNotFoundError, ValueError) as exc:
+        raise ExportError(f"Collada asset reference validation failed: {exc}") from exc
     if root.find("c:library_geometries/c:geometry", ns) is None:
         raise ExportError("Collada DAE missing geometry.")
     if root.find("c:library_visual_scenes/c:visual_scene", ns) is None:
