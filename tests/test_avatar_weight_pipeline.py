@@ -153,6 +153,8 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
         source_full, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP,
     )
     source_rig_sl = convert_skeleton_coordinate_system(source_rig, transform)
+    assert source_rig_sl.bones["foot.L"].world_position[1] > 0.0
+    assert source_rig_sl.bones["foot.R"].world_position[1] < 0.0
     sl_ref = root / "assets/reference/sl_avatar"
     target_skeleton = load_sl_bento_skeleton(sl_ref / "avatar_skeleton.xml")
     mapping = map_makehuman_to_sl_skeleton(source_rig_sl, target_skeleton)
@@ -179,6 +181,16 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
     dae_root.mkdir(parents=True, exist_ok=True)
 
     for region, mesh in regions.items():
+        if region == "lower":
+            remapped_source, _ = remap_makehuman_weights_by_provenance(source_weights, mesh)
+            left_foot = remapped_source.groups["foot.L"][0]
+            right_foot = remapped_source.groups["foot.R"][0]
+            left_toe = remapped_source.groups["toe1-1.L"][0]
+            right_toe = remapped_source.groups["toe1-1.R"][0]
+            assert float(mesh.positions[left_foot, 1].mean()) > 0.0
+            assert float(mesh.positions[right_foot, 1].mean()) < 0.0
+            assert float(mesh.positions[left_toe, 1].mean()) > 0.0
+            assert float(mesh.positions[right_toe, 1].mean()) < 0.0
         transferred = transfer_region_weights_from_makehuman(
             source_weights, mesh, mapping, target_skeleton, strict_fanout=False,
         )
