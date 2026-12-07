@@ -218,3 +218,21 @@ def test_real_makehuman_head_fanout_is_resolved_against_official_bento_segments(
     assert resolved.report.resolved_fanout_vertices > 0
     sums = resolved.weights.vertex_bone_weights.sum(axis=1)
     np.testing.assert_allclose(sums, np.ones(target_head.vertex_count), atol=1e-5)
+
+
+def test_anatomical_group_distance_gate_overrides_conservative_default():
+    skeleton = _skeleton()
+    mesh = MeshData(
+        name="surface-offset",
+        positions=np.asarray([[0.05, 0.5, 0.12]], dtype=np.float32),
+    )
+    result = transfer_projected_weights_to_bento_geometrically(
+        _weights(1), mesh, _mapping(skeleton), skeleton,
+        max_segment_distance_m=0.10,
+        max_segment_distance_by_group_m={"head": 0.15},
+        strict=False,
+    )
+    assert result.report.out_of_range_fanout_vertices == 0
+    assert result.report.soft_assigned_fanout_vertices == 1
+    assert result.report.groups[0].max_segment_distance_m == pytest.approx(0.15)
+    assert result.report.vertices_root_fallback == 0
