@@ -55,15 +55,18 @@ def validate_sl_export_package(package: SLExportPackage) -> ExportValidationResu
         warnings.append("Mesh has no UV coordinates; SL texture mapping will be missing.")
 
     if package.diffuse_texture is not None:
+        texture_valid = True
         try:
             validate_texture_data(package.diffuse_texture)
         except Exception as exc:
+            texture_valid = False
             errors.append(f"Texture validation failed: {exc}")
-        w, h = package.diffuse_texture.width, package.diffuse_texture.height
-        if (w != h) or (w not in SL_SUPPORTED_TEXTURE_SIZES):
-            warnings.append(
-                f"Texture size {w}x{h} is not a standard SL target size {SL_SUPPORTED_TEXTURE_SIZES}."
-            )
+        if texture_valid:
+            w, h = package.diffuse_texture.width, package.diffuse_texture.height
+            if (w != h) or (w not in SL_SUPPORTED_TEXTURE_SIZES):
+                warnings.append(
+                    f"Texture size {w}x{h} is not a standard SL target size {SL_SUPPORTED_TEXTURE_SIZES}."
+                )
 
     if package.skeleton is not None:
         skel_issues = validate_skeleton_for_sl(package.skeleton)
