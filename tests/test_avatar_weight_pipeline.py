@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import os
 
 import numpy as np
 import pytest
@@ -125,6 +126,7 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
         normalize_avatar_orientation,
     )
     from human2sl.core.export_engine import SLExportPackage, export_sl_collada, validate_collada_dae
+    from human2sl.core.weight_diagnostics import build_weight_diagnostic_report, write_weight_diagnostic_report
     from human2sl.core.pose_normalization import normalize_full_body_to_sl, normalize_pose_to_sl
     from human2sl.core.skeleton_engine import (
         convert_skeleton_coordinate_system,
@@ -171,6 +173,10 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
     )
     regions = {**head_parts, **body_parts}
     assert set(regions) == {"head", "upper", "lower"}
+    evidence_root = Path(os.environ.get("HUMAN2SL_DIAGNOSTICS_DIR", str(tmp_path))) / "desktop-provenance"
+    evidence_root.mkdir(parents=True, exist_ok=True)
+    dae_root = evidence_root / "dae"
+    dae_root.mkdir(parents=True, exist_ok=True)
 
     for region, mesh in regions.items():
         transferred = transfer_region_weights_from_makehuman(
@@ -181,6 +187,19 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
         assert transferred.mesh_vertices_without_source_weight == 0
         assert transferred.unmapped_mesh_vertices == 0
         assert transferred.resolution.report.max_influences <= 4
+        report = build_weight_diagnostic_report(transferred.resolution, mesh)
+        report["source_provenance"] = {
+            "source_vertex_count": transferred.source_vertex_count,
+            "mapped_mesh_vertices": transferred.mapped_mesh_vertices,
+            "unmapped_mesh_vertices": transferred.unmapped_mesh_vertices,
+            "source_weighted_mesh_vertices": transferred.source_weighted_mesh_vertices,
+            "mesh_vertices_without_source_weight": transferred.mesh_vertices_without_source_weight,
+            "transfer_method": "exact_source_vertex_provenance_plus_bento_bind_space_fanout",
+        }
+        write_weight_diagnostic_report(
+            report, evidence_root / f"{region}-weights.json",
+            evidence_root / f"{region}-weights.md",
+        )
         np.testing.assert_allclose(
             transferred.weights.vertex_bone_weights.sum(axis=1),
             np.ones(mesh.vertex_count), atol=1e-5,
@@ -189,7 +208,7 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
             mesh=mesh,
             skeleton=target_skeleton,
             weights=transferred.weights,
-            output_dir=tmp_path,
+            output_dir=dae_root,
             asset_name=f"provenance_{region}",
         ))
         validate_collada_dae(dae)
