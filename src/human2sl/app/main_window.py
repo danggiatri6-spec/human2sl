@@ -310,6 +310,10 @@ class MainWindow(QMainWindow):
         raw_mesh = load_obj(path)
         self._source_mesh_full = raw_mesh
         self._source_transform = None
+        # A custom OBJ invalidates the bundled fixture rig/weights until the user
+        # explicitly loads matching files for this exact source vertex domain.
+        self._mhw_path = None
+        self._mhskel_path = None
         mesh = extract_group(raw_mesh, "body") if "body" in raw_mesh.group_names else raw_mesh
         self._apply_loaded_mesh(mesh, Path(path).name, z_up_aligned=False)
 
