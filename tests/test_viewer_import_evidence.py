@@ -51,6 +51,8 @@ def test_viewer_import_log_evidence_passes_when_all_captures_match(tmp_path):
     assert report["dae_controller_count"] == 2
     assert report["viewer_model_count"] == 2
     assert report["checks"]["skin_weights_present_for_every_model"] is True
+    assert report["checks"]["face_position_index_streams_consistent"] is True
+    assert report["checks"]["skin_weight_map_entries_match_dump"] is True
     assert report["checks"]["imported_dae_name_matches_input"] is True
     assert report["viewer_import_verified"] is False
     assert report["server_upload_verified"] is False
@@ -97,3 +99,25 @@ def test_viewer_debug_dump_requires_all_five_sections_when_many_models(tmp_path)
     report = build_viewer_import_evidence(*paths)
     assert report["viewer_import_log_checks_passed"] is False
     assert report["checks"]["debug_geometry_dump_present"] is False
+
+def test_viewer_debug_dump_rejects_face_index_count_not_triangular(tmp_path):
+    paths = _write_fixture_logs(tmp_path)
+    importer = paths[2]
+    text = importer.read_text(encoding="utf-8").replace(
+        "has 3 vertices and 3 indices", "has 3 vertices and 4 indices"
+    )
+    importer.write_text(text, encoding="utf-8")
+    report = build_viewer_import_evidence(*paths)
+    assert report["viewer_import_log_checks_passed"] is False
+    assert report["checks"]["face_position_index_streams_consistent"] is False
+
+
+def test_viewer_debug_dump_rejects_weight_entry_count_mismatch(tmp_path):
+    paths = _write_fixture_logs(tmp_path)
+    importer = paths[2]
+    text = importer.read_text(encoding="utf-8")
+    text = text.replace("Vertex: 9 Weights: 0:1.0\\n", "")
+    importer.write_text(text, encoding="utf-8")
+    report = build_viewer_import_evidence(*paths)
+    assert report["viewer_import_log_checks_passed"] is False
+    assert report["checks"]["skin_weight_map_entries_match_dump"] is False
