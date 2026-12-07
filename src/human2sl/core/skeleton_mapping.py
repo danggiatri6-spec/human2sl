@@ -50,7 +50,7 @@ class SkeletonMappingResult:
 # Verified MakeHuman default.mhskel -> SL Bento bone table: (mh_bones_tuple, method, confidence)
 _MH_TO_SL_TABLE: Dict[str, Tuple[Tuple[str, ...], str, float]] = {
     # Torso & Spine
-    "mPelvis": (("root",), "alias_match", 0.95),
+    "mPelvis": (("root", "pelvis.L", "pelvis.R"), "multi_source", 0.90),
     "mSpine1": (("spine05",), "anatomical_position", 0.85),
     "mSpine2": (("spine04",), "anatomical_position", 0.85),
     "mTorso": (("spine03",), "anatomical_position", 0.90),
@@ -72,16 +72,16 @@ _MH_TO_SL_TABLE: Dict[str, Tuple[Tuple[str, ...], str, float]] = {
     "mWristLeft": (("wrist.L",), "alias_match", 0.95),
     "mWristRight": (("wrist.R",), "alias_match", 0.95),
     # Legs & Feet
-    "mHipLeft": (("upperleg01.L",), "alias_match", 0.95),
-    "mHipRight": (("upperleg01.R",), "alias_match", 0.95),
-    "mKneeLeft": (("lowerleg01.L",), "alias_match", 0.95),
-    "mKneeRight": (("lowerleg01.R",), "alias_match", 0.95),
-    "mAnkleLeft": (("foot.L",), "alias_match", 0.92),
-    "mAnkleRight": (("foot.R",), "alias_match", 0.92),
-    "mFootLeft": (("foot.L", "toe1-1.L"), "multi_source", 0.85),
-    "mFootRight": (("foot.R", "toe1-1.R"), "multi_source", 0.85),
-    "mToeLeft": (("toe1-1.L",), "anatomical_position", 0.85),
-    "mToeRight": (("toe1-1.R",), "anatomical_position", 0.85),
+    "mHipLeft": (("upperleg01.L", "upperleg02.L", "pelvis.L"), "multi_source", 0.90),
+    "mHipRight": (("upperleg01.R", "upperleg02.R", "pelvis.R"), "multi_source", 0.90),
+    "mKneeLeft": (("upperleg02.L", "lowerleg01.L", "lowerleg02.L"), "multi_source", 0.90),
+    "mKneeRight": (("upperleg02.R", "lowerleg01.R", "lowerleg02.R"), "multi_source", 0.90),
+    "mAnkleLeft": (("lowerleg02.L", "foot.L"), "multi_source", 0.90),
+    "mAnkleRight": (("lowerleg02.R", "foot.R"), "multi_source", 0.90),
+    "mFootLeft": (("foot.L", "toe1-1.L", "toe1-2.L", "toe2-1.L", "toe2-2.L", "toe2-3.L", "toe3-1.L", "toe3-2.L", "toe3-3.L", "toe4-1.L", "toe4-2.L", "toe4-3.L", "toe5-1.L", "toe5-2.L", "toe5-3.L"), "multi_source", 0.85),
+    "mFootRight": (("foot.R", "toe1-1.R", "toe1-2.R", "toe2-1.R", "toe2-2.R", "toe2-3.R", "toe3-1.R", "toe3-2.R", "toe3-3.R", "toe4-1.R", "toe4-2.R", "toe4-3.R", "toe5-1.R", "toe5-2.R", "toe5-3.R"), "multi_source", 0.85),
+    "mToeLeft": (("toe1-1.L", "toe1-2.L", "toe2-1.L", "toe2-2.L", "toe2-3.L", "toe3-1.L", "toe3-2.L", "toe3-3.L", "toe4-1.L", "toe4-2.L", "toe4-3.L", "toe5-1.L", "toe5-2.L", "toe5-3.L"), "multi_source", 0.85),
+    "mToeRight": (("toe1-1.R", "toe1-2.R", "toe2-1.R", "toe2-2.R", "toe2-3.R", "toe3-1.R", "toe3-2.R", "toe3-3.R", "toe4-1.R", "toe4-2.R", "toe4-3.R", "toe5-1.R", "toe5-2.R", "toe5-3.R"), "multi_source", 0.85),
     # Face / Jaw / Tongue
     "mFaceRoot": (("head",), "anatomical_position", 0.75),
     "mFaceJaw": (("jaw",), "alias_match", 0.90),
