@@ -72,21 +72,21 @@ def build_viewer_import_evidence(
     position_sections = len(
         re.findall(r"^Positions for model:", importer_text, re.MULTILINE)
     )
-    weight_headers = list(re.finditer(r"^Weights for model:\\s*(.+?)\\s*$", importer_text, re.MULTILINE))
+    weight_headers = list(re.finditer(r"^Weights for model:\s*(.+?)\s*$", importer_text, re.MULTILINE))
     weight_sections = len(weight_headers)
     face_records = [
         {"model": model, "face": int(face), "vertices": int(vertices), "indices": int(indices)}
         for model, face, vertices, indices in re.findall(
-            r"^Model:\\s*(.+?)\\s+face\\s+(\\d+)\\s+has\\s+(\\d+)\\s+vertices\\s+and\\s+(\\d+)\\s+indices\\s*$",
+            r"^Model:\s*(.+?)\s+face\s+(\d+)\s+has\s+(\d+)\s+vertices\s+and\s+(\d+)\s+indices\s*$",
             importer_text, re.MULTILINE
         )
     ]
     position_keys = re.findall(
-        r"^Positions for model:\\s*(.+?)\\s+face\\s+(\\d+)\\s*$",
+        r"^Positions for model:\s*(.+?)\s+face\s+(\d+)\s*$",
         importer_text, re.MULTILINE
     )
     index_keys = re.findall(
-        r"^Indices for model:\\s*(.+?)\\s+face\\s+(\\d+)\\s*$",
+        r"^Indices for model:\s*(.+?)\s+face\s+(\d+)\s*$",
         importer_text, re.MULTILINE
     )
     face_keys = [(item["model"], str(item["face"])) for item in face_records]
@@ -100,12 +100,12 @@ def build_viewer_import_evidence(
     weight_vertex_counts = []
     for header_index, header in enumerate(weight_headers):
         end = weight_headers[header_index + 1].start() if header_index + 1 < len(weight_headers) else len(importer_text)
-        next_model = re.search(r"^Too many models, stopping at 5\\.$|^Model: ", importer_text[header.end():end], re.MULTILINE)
+        next_model = re.search(r"^Too many models, stopping at 5\.$|^Model: ", importer_text[header.end():end], re.MULTILINE)
         block_end = header.end() + next_model.start() if next_model else end
         block = importer_text[header.end():block_end]
-        weight_vertex_counts.append(len(re.findall(r"^Vertex:\\s*\\d+\\s+Weights:", block, re.MULTILINE)))
+        weight_vertex_counts.append(len(re.findall(r"^Vertex:\s*\d+\s+Weights:", block, re.MULTILINE)))
     declared_weight_counts = [
-        int(value) for value in re.findall(r"^Skin Weights count:\\s*(\\d+)\\s*$", importer_text, re.MULTILINE)
+        int(value) for value in re.findall(r"^Skin Weights count:\s*(\d+)\s*$", importer_text, re.MULTILINE)
     ]
     weight_map_counts_match = (
         len(weight_vertex_counts) == min(len(declared_weight_counts), 5)
