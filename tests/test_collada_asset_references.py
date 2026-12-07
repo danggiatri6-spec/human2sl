@@ -51,6 +51,6 @@ def test_collada_image_reference_normalizes_windows_separators(tmp_path):
     texture = texture_dir / "head.png"
     texture.write_bytes(b"pixels")
     dae = tmp_path / "avatar.dae"
-    _write_dae(dae, ["textures\\\\head.png"])
+    _write_dae(dae, ["textures\\head.png"])
 
     assert collada_image_files(dae) == [texture]
