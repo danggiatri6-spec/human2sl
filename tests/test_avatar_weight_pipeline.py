@@ -200,6 +200,19 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
         assert transferred.unmapped_mesh_vertices == 0
         assert transferred.resolution.report.max_influences <= 4
         report = build_weight_diagnostic_report(transferred.resolution, mesh)
+        remapped_groups, _ = remap_makehuman_weights_by_provenance(source_weights, mesh)
+        report["source_group_geometry"] = {}
+        for group_report in transferred.resolution.report.groups:
+            group_name = group_report.source_group
+            group_indices, group_values = remapped_groups.groups[group_name]
+            group_positions = mesh.positions[group_indices]
+            report["source_group_geometry"][group_name] = {
+                "weighted_vertex_count": int(group_indices.size),
+                "weight_quantiles": np.quantile(group_values, [0.0, 0.25, 0.5, 0.75, 0.95, 1.0]).tolist() if group_values.size else [],
+                "position_min": group_positions.min(axis=0).tolist() if group_indices.size else [],
+                "position_max": group_positions.max(axis=0).tolist() if group_indices.size else [],
+                "position_z_quantiles": np.quantile(group_positions[:, 2], [0.0, 0.25, 0.5, 0.75, 0.95, 1.0]).tolist() if group_indices.size else [],
+            }
         report["source_provenance"] = {
             "source_vertex_count": transferred.source_vertex_count,
             "mapped_mesh_vertices": transferred.mapped_mesh_vertices,
