@@ -23,7 +23,7 @@ def test_morph_validation_rejects_nonfinite_deltas():
         validate_morph_target(_mesh(), morph)
 
 
-@pytest.mark.parametrize("weight", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("weight", [float("nan"), float("inf"), float("-inf"), 1e300])
 def test_apply_morph_rejects_nonfinite_weight(weight):
     morph = MorphTargetData(
         name="move",
