@@ -25,9 +25,7 @@ def test_makehuman_to_sl_is_proper_rotation_and_preserves_left_side():
     # MakeHuman +X is avatar-left in its front-facing viewport; SL +Y is left.
     assert converted.positions[0, 1] > 0.0
     assert converted.positions[1, 1] < 0.0
-    assert np.linalg.det(transform.rotation) == np.testing.assert_allclose(
-        np.linalg.det(transform.rotation), 1.0, atol=1e-6
-    )
+    np.testing.assert_allclose(np.linalg.det(transform.rotation), 1.0, atol=1e-6)
 
 
 def test_makehuman_to_sl_rotation_preserves_triangle_winding():
