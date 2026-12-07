@@ -526,6 +526,29 @@ class MainWindow(QMainWindow):
         out_dir = QFileDialog.getExistingDirectory(self, "Select Second Life Export Directory")
         if not out_dir:
             return
+
+        has_mhw = bool(self._mhw_path)
+        has_mhskel = bool(self._mhskel_path)
+        if has_mhw != has_mhskel:
+            QMessageBox.warning(
+                self,
+                "Incomplete MakeHuman Rig",
+                "Authentic MakeHuman weights require both a matching .mhw and .mhskel file. "
+                "Load the missing file before exporting.",
+            )
+            return
+        if not has_mhw:
+            choice = QMessageBox.question(
+                self,
+                "Approximate Weights",
+                "No MakeHuman .mhw/.mhskel pair is loaded. The export will use approximate "
+                "distance-based weights, which may deform poorly in Second Life. "
+                "For best results, load the matching source files.\n\nContinue with approximate weights?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
         try:
             files = self.export_sl_package(out_dir)
             QMessageBox.information(
