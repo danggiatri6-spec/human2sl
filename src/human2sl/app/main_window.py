@@ -501,7 +501,6 @@ class MainWindow(QMainWindow):
                 json_path = diagnostics_dir / f"{part_name}-weights.json"
                 markdown_path = diagnostics_dir / f"{part_name}-weights.md"
                 write_weight_diagnostic_report(diagnostic, json_path, markdown_path)
-                exported.extend([json_path, markdown_path])
             else:
                 weights = compute_bento_weights(part_mesh, self._sl_skeleton, mapped_only=False)
             pkg = SLExportPackage(
