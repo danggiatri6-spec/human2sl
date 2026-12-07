@@ -158,6 +158,10 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
     sl_ref = root / "assets/reference/sl_avatar"
     target_skeleton = load_sl_bento_skeleton(sl_ref / "avatar_skeleton.xml")
     mapping = map_makehuman_to_sl_skeleton(source_rig_sl, target_skeleton)
+    assert {"upperleg02.L", "pelvis.L"}.issubset(set(mapping.entries["mHipLeft"].mh_source_bones))
+    assert {"upperleg02.L", "lowerleg02.L"}.issubset(set(mapping.entries["mKneeLeft"].mh_source_bones))
+    assert "lowerleg02.L" in mapping.entries["mAnkleLeft"].mh_source_bones
+    assert {"toe2-1.L", "toe3-1.L", "toe4-1.L", "toe5-1.L"}.issubset(set(mapping.entries["mToeLeft"].mh_source_bones))
 
     split = split_head_and_body(source_full)
     head_source = apply_transform_to_mesh(split.head_mesh, transform)
