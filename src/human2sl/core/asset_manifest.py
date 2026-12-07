@@ -1,12 +1,50 @@
-"""Reproducible manifest generation for Second Life export packages."""
+"""Reproducible manifest generation and COLLADA sidecar validation."""
 from __future__ import annotations
 
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
 
 from human2sl.core.models import TextureData
+
+COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
+
+
+def collada_image_files(dae_path: str | Path) -> list[Path]:
+    """Return local image files referenced by COLLADA library_images."""
+    dae = Path(dae_path)
+    if not dae.is_file():
+        raise FileNotFoundError(f"Exported DAE does not exist: {dae}")
+    root = ET.parse(dae).getroot()
+    ns = {"c": COLLADA_NS}
+    result: list[Path] = []
+    for node in root.findall("c:library_images/c:image/c:init_from", ns):
+        value = (node.text or "").strip()
+        if not value:
+            raise ValueError("COLLADA image has an empty init_from reference")
+        parsed = urlsplit(value)
+        if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+            raise ValueError(f"External or non-file COLLADA image reference is unsupported: {value}")
+        relative = Path(unquote(parsed.path.replace("\\\\", "/")))
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"COLLADA image reference escapes the export directory: {value}")
+        target = (dae.parent / relative).resolve()
+        try:
+            target.relative_to(dae.parent.resolve())
+        except ValueError as exc:
+            raise ValueError(f"COLLADA image reference escapes the export directory: {value}") from exc
+        if not target.is_file():
+            raise FileNotFoundError(f"COLLADA image file referenced by DAE is missing: {value}")
+        result.append(target)
+    return sorted(set(result), key=lambda item: item.as_posix())
+
+
+def validate_collada_asset_references(dae_path: str | Path) -> list[Path]:
+    """Validate every local image reference and return resolved sidecar paths."""
+    return collada_image_files(dae_path)
 
 
 def _file_record(path: Path, root: Path) -> dict[str, Any]:
@@ -27,13 +65,9 @@ def write_export_manifest(package, dae_path: str | Path) -> Path:
     """Write manifest.json beside the DAE; manifest does not hash itself."""
     dae = Path(dae_path)
     root = Path(package.output_dir).resolve()
-    if not dae.is_file():
-        raise FileNotFoundError(f"Exported DAE does not exist: {dae}")
-    files = [dae]
-    texture_path = root / f"{package.asset_name}_diffuse.png"
-    if texture_path.is_file():
-        files.append(texture_path)
-    records = [_file_record(path, root) for path in sorted(files, key=lambda p: p.name)]
+    texture_files = validate_collada_asset_references(dae)
+    files = [dae, *texture_files]
+    records = [_file_record(path, root) for path in sorted(set(files), key=lambda p: p.as_posix())]
 
     mesh = package.mesh
     weights = package.weights
@@ -77,5 +111,5 @@ def write_export_manifest(package, dae_path: str | Path) -> Path:
     if source_path and Path(source_path).is_file():
         manifest["source_files"].append(_file_record(Path(source_path), root))
     output = root / "manifest.json"
-    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
     return output
