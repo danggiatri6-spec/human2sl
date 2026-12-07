@@ -46,10 +46,11 @@ def load_target(path: str | Path, vertex_count: int) -> MorphTargetData:
             )
         if idx in seen_indices:
             raise AssetLoadError(f"Duplicate target vertex index {idx} at {target_path}:{line_no}")
-        if not np.isfinite((dx, dy, dz)).all():
-            raise AssetLoadError(f"Non-finite target delta at {target_path}:{line_no}: {line}")
+        delta = np.asarray((dx, dy, dz), dtype=np.float32)
+        if not np.isfinite(delta).all():
+            raise AssetLoadError(f"Target delta is not representable as float32 at {target_path}:{line_no}: {line}")
         seen_indices.add(idx)
-        deltas[idx] = (dx, dy, dz)
+        deltas[idx] = delta
         applied += 1
 
     if applied == 0:
@@ -68,6 +69,8 @@ def apply_morph_target(
     if not np.isfinite(weight):
         raise ValidationError(f"Morph weight must be finite, got {weight}")
     new_pos = (mesh.positions + morph.vertex_deltas * np.float32(weight)).astype(np.float32)
+    if not np.isfinite(new_pos).all():
+        raise ValidationError(f"Applying morph '{morph.name}' produced non-finite vertex positions.")
     deformed = MeshData(
         name=mesh.name,
         positions=new_pos,
