@@ -30,11 +30,19 @@ def _write_fixture_logs(
         f"Model name: mesh_{index}\nSkin Weights count: {10 + index}\n"
         for index in range(captured_models)
     )
-    debug = "".join(
-        f"Positions for model: mesh_{index} face 0\n"
-        f"Weights for model: mesh_{index}\n"
-        for index in range(min(model_count, 5))
-    )
+    debug = ""
+    for index in range(min(model_count, 5)):
+        debug += (
+            f"Model: mesh_{index} face 0 has 3 vertices and 3 indices\n"
+            f"Positions for model: mesh_{index} face 0\n"
+            "0,0,0 1,0,0 0,1,0\n"
+            f"Indices for model: mesh_{index} face 0\n0 1 2\n"
+            f"Weights for model: mesh_{index}\n"
+            + "".join(
+                f"Vertex: {vertex} Weights: 0:1.0\n"
+                for vertex in range(10 + index)
+            )
+        )
     if model_count > 5:
         debug += "Too many models, stopping at 5.\n"
     importer.write_text(
@@ -88,6 +96,7 @@ def test_viewer_debug_dump_five_model_cap_is_handled_for_many_components(tmp_pat
     assert report["debug_position_sections"] == 5
     assert report["debug_weight_sections"] == 5
     assert report["debug_dump_truncated_at_five_models"] is True
+    assert report["checks"]["skin_weight_map_entries_match_dump"] is True
 
 
 def test_viewer_debug_dump_requires_all_five_sections_when_many_models(tmp_path):
@@ -99,6 +108,7 @@ def test_viewer_debug_dump_requires_all_five_sections_when_many_models(tmp_path)
     report = build_viewer_import_evidence(*paths)
     assert report["viewer_import_log_checks_passed"] is False
     assert report["checks"]["debug_geometry_dump_present"] is False
+
 
 def test_viewer_debug_dump_rejects_face_index_count_not_triangular(tmp_path):
     paths = _write_fixture_logs(tmp_path)
@@ -116,7 +126,7 @@ def test_viewer_debug_dump_rejects_weight_entry_count_mismatch(tmp_path):
     paths = _write_fixture_logs(tmp_path)
     importer = paths[2]
     text = importer.read_text(encoding="utf-8")
-    text = text.replace("Vertex: 9 Weights: 0:1.0\\n", "")
+    text = text.replace("Vertex: 9 Weights: 0:1.0\n", "")
     importer.write_text(text, encoding="utf-8")
     report = build_viewer_import_evidence(*paths)
     assert report["viewer_import_log_checks_passed"] is False
