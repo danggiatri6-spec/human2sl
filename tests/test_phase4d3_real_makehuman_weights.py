@@ -31,9 +31,17 @@ def test_real_makehuman_groups_expose_exact_bento_mapping_gaps_and_conflicts():
 
     # The leg aliases were corrected against the actual upstream rig group names.
     assert report.missing_source_bones == []
-    # These are genuine source-group fan-outs in the existing correspondence table.
-    assert set(report.unresolved_source_bones) == {
-        "spine01", "head", "eye.L", "eye.R", "foot.L", "foot.R",
-        "toe1-1.L", "toe1-1.R", "jaw",
+    # One-to-many groups are intentionally handed to the geometric bind-space resolver.
+    toe_groups = {
+        f"toe{digit}-{segment}.{side}"
+        for digit in range(1, 6)
+        for segment in range(1, 4 if digit > 1 else 3)
+        for side in ("L", "R")
     }
+    expected_fanouts = {
+        "spine01", "head", "eye.L", "eye.R", "foot.L", "foot.R", "jaw",
+        "pelvis.L", "pelvis.R", "upperleg02.L", "upperleg02.R",
+        "lowerleg02.L", "lowerleg02.R",
+    } | toe_groups
+    assert set(report.unresolved_source_bones) == expected_fanouts
     assert report.is_weight_transfer_safe is False
