@@ -74,8 +74,8 @@ _MH_TO_SL_TABLE: Dict[str, Tuple[Tuple[str, ...], str, float]] = {
     # Legs & Feet
     "mHipLeft": (("upperleg01.L", "upperleg02.L", "pelvis.L"), "multi_source", 0.90),
     "mHipRight": (("upperleg01.R", "upperleg02.R", "pelvis.R"), "multi_source", 0.90),
-    "mKneeLeft": (("upperleg02.L", "lowerleg01.L", "lowerleg02.L"), "multi_source", 0.90),
-    "mKneeRight": (("upperleg02.R", "lowerleg01.R", "lowerleg02.R"), "multi_source", 0.90),
+    "mKneeLeft": (("upperleg02.L", "lowerleg01.L", "lowerleg02.L", "foot.L"), "multi_source", 0.90),
+    "mKneeRight": (("upperleg02.R", "lowerleg01.R", "lowerleg02.R", "foot.R"), "multi_source", 0.90),
     "mAnkleLeft": (("lowerleg02.L", "foot.L"), "multi_source", 0.90),
     "mAnkleRight": (("lowerleg02.R", "foot.R"), "multi_source", 0.90),
     "mFootLeft": (("foot.L", "toe1-1.L", "toe1-2.L", "toe2-1.L", "toe2-2.L", "toe2-3.L", "toe3-1.L", "toe3-2.L", "toe3-3.L", "toe4-1.L", "toe4-2.L", "toe4-3.L", "toe5-1.L", "toe5-2.L", "toe5-3.L"), "multi_source", 0.85),
