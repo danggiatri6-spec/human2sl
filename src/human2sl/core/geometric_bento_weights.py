@@ -41,6 +41,7 @@ class FanoutGroupReport:
     nearest_distance_mean_m: float = 0.0
     nearest_distance_max_m: float = 0.0
     nearest_target_bone_counts: dict[str, int] = field(default_factory=dict)
+    soft_assigned_vertices: int = 0
 
 
 @dataclass
@@ -55,6 +56,7 @@ class GeometricFanoutReport:
     max_influences: int
     max_weight_sum_error: float
     groups: list[FanoutGroupReport] = field(default_factory=list)
+    soft_assigned_fanout_vertices: int = 0
 
 
 @dataclass
@@ -163,7 +165,7 @@ def transfer_projected_weights_to_bento_geometrically(
 
     fanout_reports: list[FanoutGroupReport] = []
     unresolved: dict[str, NDArray[np.int32]] = {}
-    total_resolved = total_ambiguous = total_out_of_range = 0
+    total_resolved = total_ambiguous = total_out_of_range = total_soft_assigned = 0
     points = target_mesh.positions.astype(np.float64)
 
     for source_name, (indices, values) in projected_source_weights.groups.items():
@@ -197,25 +199,31 @@ def transfer_projected_weights_to_bento_geometrically(
         ambiguous_mask = in_range & ~accepted
         out_mask = ~in_range
 
-        if np.any(accepted):
-            accepted_indices = indices[accepted]
-            accepted_weights = normalized[accepted]
-            accepted_probs = probabilities[accepted]
+        # In diagnostic/non-strict mode, every in-range vertex receives a
+        # softmax blend across its candidate bones. A low dominant probability
+        # is an ambiguity to report, not a reason to discard all useful weights
+        # and send the vertex to the avatar root. Strict mode still rejects it.
+        if np.any(in_range):
+            assigned_indices = indices[in_range]
+            assigned_weights = normalized[in_range]
+            assigned_probs = probabilities[in_range]
             for column, target in enumerate(targets):
                 np.add.at(
-                    dense[:, bone_index[target]], accepted_indices,
-                    accepted_weights * accepted_probs[:, column],
+                    dense[:, bone_index[target]], assigned_indices,
+                    assigned_weights * assigned_probs[:, column],
                 )
 
-        rejected_indices = indices[ambiguous_mask | out_mask]
+        rejected_indices = indices[out_mask]
         if rejected_indices.size:
             unresolved[source_name] = rejected_indices.astype(np.int32)
         resolved_count = int(np.count_nonzero(accepted))
         ambiguous_count = int(np.count_nonzero(ambiguous_mask))
         out_count = int(np.count_nonzero(out_mask))
+        soft_assigned_count = ambiguous_count
         total_resolved += resolved_count
         total_ambiguous += ambiguous_count
         total_out_of_range += out_count
+        total_soft_assigned += soft_assigned_count
         accepted_dominant = dominant[accepted]
         fanout_reports.append(FanoutGroupReport(
             source_group=source_name,
@@ -235,6 +243,7 @@ def transfer_projected_weights_to_bento_geometrically(
                 for column, count in enumerate(np.bincount(nearest_order[:, 0], minlength=len(targets)))
                 if count
             },
+            soft_assigned_vertices=soft_assigned_count,
         ))
 
     if strict and unresolved:
@@ -280,5 +289,6 @@ def transfer_projected_weights_to_bento_geometrically(
         max_influences=int(result.vertex_bone_indices.shape[1]),
         max_weight_sum_error=max_error,
         groups=fanout_reports,
+        soft_assigned_fanout_vertices=total_soft_assigned,
     )
     return GeometricBentoWeightResult(weights=result, report=report, unresolved=unresolved)
