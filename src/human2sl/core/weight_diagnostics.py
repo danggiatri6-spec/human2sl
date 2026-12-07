@@ -90,8 +90,8 @@ def write_weight_diagnostic_report(report: Mapping, json_path: str | Path, markd
         f"- Maximum influences: {summary['max_influences']}",
         f"- Maximum weight-sum error: {summary['max_weight_sum_error_recomputed']:.8g}",
         "",
-        "| Source group | Targets | Weighted | Resolved | Ambiguous | Soft assigned | Out of range | Unresolved | Nearest median (m) | Nearest max (m) | Closest target counts | Mean dominant | Min dominant |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|",
+        "| Source group | Targets | Weighted | Resolved | Ambiguous | Soft assigned | Out of range | Unresolved | Distance gate (m) | Nearest median (m) | Nearest max (m) | Closest target counts | Mean dominant | Min dominant |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|",
     ]
     for group in report["fanout_groups"]:
         lines.append(
@@ -99,8 +99,9 @@ def write_weight_diagnostic_report(report: Mapping, json_path: str | Path, markd
             f"{group['weighted_vertices']} | {group['resolved_vertices']} | "
             f"{group['ambiguous_vertices']} | {group['soft_assigned_vertices']} | "
             f"{group['out_of_range_vertices']} | "
-            f"{group['unresolved_vertices']} | {group['nearest_distance_median_m']:.5f} | "
-            f"{group['nearest_distance_max_m']:.5f} | {group['nearest_target_bone_counts']} | "
+            f"{group['unresolved_vertices']} | {group['max_segment_distance_m']:.5f} | "
+            f"{group['nearest_distance_median_m']:.5f} | {group['nearest_distance_max_m']:.5f} | "
+            f"{group['nearest_target_bone_counts']} | "
             f"{group['mean_dominant_probability']:.5f} | {group['min_dominant_probability']:.5f} |"
         )
     markdown_target.write_text("\n".join(lines) + "\n", encoding="utf-8")
