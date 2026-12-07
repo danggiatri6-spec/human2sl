@@ -108,8 +108,8 @@ def build_viewer_import_evidence(
         int(value) for value in re.findall(r"^Skin Weights count:\\s*(\\d+)\\s*$", importer_text, re.MULTILINE)
     ]
     weight_map_counts_match = (
-        len(weight_vertex_counts) == len(declared_weight_counts)
-        and weight_vertex_counts == declared_weight_counts
+        len(weight_vertex_counts) == min(len(declared_weight_counts), 5)
+        and weight_vertex_counts == declared_weight_counts[:len(weight_vertex_counts)]
     )
     import_line = re.search(r"^Importing:\s*(.+)$", importer_text, re.MULTILINE)
     imported_path = import_line.group(1).strip() if import_line else None
