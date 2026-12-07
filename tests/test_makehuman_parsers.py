@@ -68,6 +68,7 @@ def test_load_target_synthetic_and_invalid(tmp_path: Path) -> None:
     [
         "0 0.1 0.2\n",
         "0 nan 0.0 0.0\n",
+        "0 1e100 0.0 0.0\n",
         "0 0.1 0.2 0.3\n0 0.4 0.5 0.6\n",
     ],
 )
