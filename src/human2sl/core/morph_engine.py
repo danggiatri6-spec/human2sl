@@ -72,7 +72,7 @@ def apply_morph_target(
     with np.errstate(over="ignore", invalid="ignore"):
         weight32 = np.float32(weight)
     if not np.isfinite(weight32):
-        raise ValidationError(f"Morph weight is outside the float32 range, got {weight}")
+        raise ValidationError(f"Morph weight must be finite and representable as float32, got {weight}")
     with np.errstate(over="ignore", invalid="ignore"):
         new_pos = (mesh.positions + morph.vertex_deltas * weight32).astype(np.float32)
     if not np.isfinite(new_pos).all():
