@@ -213,7 +213,7 @@ def transfer_projected_weights_to_bento_geometrically(
                     assigned_weights * assigned_probs[:, column],
                 )
 
-        rejected_indices = indices[out_mask]
+        rejected_indices = indices[ambiguous_mask | out_mask]
         if rejected_indices.size:
             unresolved[source_name] = rejected_indices.astype(np.int32)
         resolved_count = int(np.count_nonzero(accepted))
