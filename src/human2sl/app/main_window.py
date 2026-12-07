@@ -91,7 +91,8 @@ class MainWindow(QMainWindow):
         self._prealigned_split: Optional[HeadBodySplitResult] = None
         self._source_mesh_full: Optional[MeshData] = None
         self._source_transform = None
-        fixture_dir = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "makehuman"
+        fixture_root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS") else Path(__file__).resolve().parents[3]
+        fixture_dir = fixture_root / "tests" / "fixtures" / "makehuman"
         self._mhw_path: Optional[Path] = fixture_dir / "default_weights.mhw" if (fixture_dir / "default_weights.mhw").is_file() else None
         self._mhskel_path: Optional[Path] = fixture_dir / "default.mhskel" if (fixture_dir / "default.mhskel").is_file() else None
 
@@ -461,6 +462,8 @@ class MainWindow(QMainWindow):
                 raise Human2SLError("缺少完整源 OBJ 顶点域，无法安全匹配 MakeHuman 权重。")
             if self._source_transform is None:
                 raise Human2SLError("缺少 MakeHuman 到 SL 的坐标变换，无法转换源骨架。")
+            if self._sl_skeleton is None:
+                raise Human2SLError("Second Life Bento skeleton is unavailable; cannot map MakeHuman weights.")
             source_weights = load_makehuman_weights(
                 self._mhw_path, vertex_count=self._source_mesh_full.vertex_count
             )
