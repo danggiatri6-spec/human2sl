@@ -65,12 +65,14 @@ def _basis_matrix(src: CoordinateSystem, dst: CoordinateSystem) -> Tuple[NDArray
     if src == dst:
         return np.eye(3, dtype=np.float32), 1.0
     if src == CoordinateSystem.MAKEHUMAN_Y_UP and dst == CoordinateSystem.SL_Z_UP:
-        # MH (x_left, y_up, z_fwd) -> SL (x_fwd = z, y_left = -x, z_up = y)
-        # Note: det(R) = +1 (proper rotation, preserves handedness and face winding!)
+        # MakeHuman +X is the character's left side (right side of the front
+        # viewport); SL avatars face +X and use +Y for their left side.
+        # Map MH (x, y-up, z-forward) -> SL (x-forward=z, y-left=x, z-up=y).
+        # This is a proper rotation (det=+1), preserving handedness and winding.
         r = np.array(
             [
                 [0.0, 0.0, 1.0],
-                [-1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
             ],
             dtype=np.float32,
