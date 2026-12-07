@@ -7,6 +7,7 @@ Ambiguous vertices are reported and, in strict mode, rejected rather than guesse
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Mapping
 import numpy as np
 from numpy.typing import NDArray
 
@@ -42,6 +43,7 @@ class FanoutGroupReport:
     nearest_distance_max_m: float = 0.0
     nearest_target_bone_counts: dict[str, int] = field(default_factory=dict)
     soft_assigned_vertices: int = 0
+    max_segment_distance_m: float = 0.10
 
 
 @dataclass
@@ -106,6 +108,7 @@ def transfer_projected_weights_to_bento_geometrically(
     min_dominant_probability: float = 0.60,
     strict: bool = True,
     root_bone: str = "mPelvis",
+    max_segment_distance_by_group_m: Mapping[str, float] | None = None,
 ) -> GeometricBentoWeightResult:
     """Resolve source-group fanout with geometry-derived soft assignments.
 
@@ -194,7 +197,14 @@ def transfer_projected_weights_to_bento_geometrically(
         probabilities /= probabilities.sum(axis=1, keepdims=True)
         dominant = probabilities[np.arange(indices.size), nearest_order[:, 0]]
 
-        in_range = nearest_distance <= max_segment_distance_m
+        group_distance_gate = float(
+            (max_segment_distance_by_group_m or {}).get(source_name, max_segment_distance_m)
+        )
+        if not np.isfinite(group_distance_gate) or group_distance_gate <= 0:
+            raise ValidationError(
+                f"Distance gate for source group '{source_name}' must be positive and finite."
+            )
+        in_range = nearest_distance <= group_distance_gate
         accepted = in_range & (dominant >= min_dominant_probability)
         ambiguous_mask = in_range & ~accepted
         out_mask = ~in_range
@@ -244,6 +254,7 @@ def transfer_projected_weights_to_bento_geometrically(
                 if count
             },
             soft_assigned_vertices=soft_assigned_count,
+            max_segment_distance_m=group_distance_gate,
         ))
 
     if strict and unresolved:
