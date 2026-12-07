@@ -30,7 +30,11 @@ This stage deliberately uses exact source-vertex provenance rather than a neares
 
 ## Conservative fan-out behavior
 
-Known source-group fan-outs are resolved by the Bento bind-space geometry stage. The desktop integration uses diagnostic mode (`strict_fanout=False`): in-range vertices receive a softmax blend across candidate bones even when no single candidate dominates, while out-of-range vertices remain explicitly reported and use the existing root fallback only when no other source group supplies a mapped influence. Strict mode still rejects ambiguous and out-of-range cases. This is not a claim that every fan-out is anatomically solved. Review the per-region ambiguous, soft-assigned, out-of-range, unresolved, and root-fallback counts before treating an export as production-ready.
+Known source-group fan-outs are resolved by the Bento bind-space geometry stage. The desktop integration uses diagnostic mode (`strict_fanout=False`): in-range vertices receive a softmax blend across candidate bones even when no single candidate dominates, while out-of-range vertices remain explicitly reported and use the existing root fallback only when no other source group supplies a mapped influence. Strict mode still rejects ambiguous and out-of-range cases.
+
+The desktop helper also applies measured per-group surface-to-rig gates instead of loosening the global limb threshold. The current reference-calibrated values are: head 0.13 m, spine01 0.30 m, jaw 0.20 m, pelvis.L/R 0.25 m, upperleg02.L/R 0.30 m, and lowerleg02.L/R 0.20 m; other groups retain 0.10 m. Each report records the actual gate used for every fan-out group. These values reflect the measured distance from source surface vertices to the corresponding Bento centerline segments in the pinned reference assets and remain subject to visual Viewer validation.
+
+This is not a claim that every fan-out is anatomically solved. Review the per-region ambiguous, soft-assigned, out-of-range, unresolved, and root-fallback counts before treating an export as production-ready.
 
 The transfer does not silently copy or invent source bone weights. It preserves the original sparse group values through source vertex IDs, then applies the existing Bento mapping and influence normalization rules.
 
