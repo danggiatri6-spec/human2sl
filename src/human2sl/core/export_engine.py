@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,11 +11,12 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from human2sl.core.models import MeshData, SkeletonData, TextureData, WeightData
+from human2sl.core.asset_manifest import validate_collada_asset_references, write_export_manifest
 from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_sl
-from human2sl.core.texture_engine import save_texture
-from human2sl.core.weight_engine import validate_weights_for_sl
+from human2sl.core.texture_engine import save_texture, validate_texture_data
+from human2sl.core.weight_engine import compact_weight_palette, validate_weights_for_sl
 from human2sl.logging_config import ExportError
-from human2sl.specs.sl_spec import SL_SUPPORTED_TEXTURE_SIZES
+from human2sl.specs.sl_spec import SL_MAX_JOINTS_PER_MESH_OBJECT, SL_SUPPORTED_TEXTURE_SIZES, SL_VIEWER_LEGACY_REQUIRED_JOINTS
 
 COLLADA_NS = "http://www.collada.org/2005/11/COLLADASchema"
 
@@ -54,11 +56,18 @@ def validate_sl_export_package(package: SLExportPackage) -> ExportValidationResu
         warnings.append("Mesh has no UV coordinates; SL texture mapping will be missing.")
 
     if package.diffuse_texture is not None:
-        w, h = package.diffuse_texture.width, package.diffuse_texture.height
-        if (w != h) or (w not in SL_SUPPORTED_TEXTURE_SIZES):
-            warnings.append(
-                f"Texture size {w}x{h} is not a standard SL target size {SL_SUPPORTED_TEXTURE_SIZES}."
-            )
+        texture_valid = True
+        try:
+            validate_texture_data(package.diffuse_texture)
+        except Exception as exc:
+            texture_valid = False
+            errors.append(f"Texture validation failed: {exc}")
+        if texture_valid:
+            w, h = package.diffuse_texture.width, package.diffuse_texture.height
+            if (w != h) or (w not in SL_SUPPORTED_TEXTURE_SIZES):
+                warnings.append(
+                    f"Texture size {w}x{h} is not a standard SL target size {SL_SUPPORTED_TEXTURE_SIZES}."
+                )
 
     if package.skeleton is not None:
         skel_issues = validate_skeleton_for_sl(package.skeleton)
@@ -102,7 +111,7 @@ def _fmt_collada_matrix(matrix: np.ndarray) -> str:
     return _fmt_floats(mat.T)
 
 
-def export_sl_collada(package: SLExportPackage) -> Path:
+def _export_sl_collada_single_mesh(package: SLExportPackage) -> Path:
     """Export an SLExportPackage to a standalone Collada 1.4.1 (.dae) file (no Blender)."""
     val = validate_sl_export_package(package)
     if not val.is_valid:
@@ -208,6 +217,20 @@ def export_sl_collada(package: SLExportPackage) -> Path:
     if has_skin:
         skel: BentoSkeleton = package.skeleton  # type: ignore[assignment]
         weights: WeightData = package.weights  # type: ignore[assignment]
+        try:
+            weights, _joint_index_remap = compact_weight_palette(
+                weights,
+                max_joints=SL_MAX_JOINTS_PER_MESH_OBJECT,
+                required_bone_names=SL_VIEWER_LEGACY_REQUIRED_JOINTS,
+            )
+        except Exception as exc:
+            raise ExportError(f"Cannot build Second Life mesh joint palette: {exc}") from exc
+        missing_required = sorted(set(weights.bone_names) - set(skel.bones))
+        if missing_required:
+            raise ExportError(
+                "Required skin joints are absent from the exported skeleton: "
+                + ", ".join(missing_required[:12])
+            )
         lib_ctrl = ET.SubElement(root, "library_controllers")
         ctrl = ET.SubElement(lib_ctrl, "controller", id=ctrl_id, name=ctrl_id)
         skin = ET.SubElement(ctrl, "skin", source=f"#{geom_id}")
@@ -289,6 +312,187 @@ def export_sl_collada(package: SLExportPackage) -> Path:
     return dae_path
 
 
+
+def _split_skinned_mesh_components(package: SLExportPackage) -> list[SLExportPackage]:
+    """Split disconnected face components so Viewer position-keyed weight maps cannot alias."""
+    mesh = package.mesh
+    weights = package.weights
+    if not isinstance(package.skeleton, BentoSkeleton) or weights is None or mesh.face_count < 2:
+        return [package]
+    if weights.vertex_bone_indices.shape[0] != mesh.vertex_count:
+        raise ExportError("Cannot split mesh components: skin weight vertex count differs from mesh.")
+
+    parent = np.arange(mesh.vertex_count, dtype=np.int32)
+    rank = np.zeros(mesh.vertex_count, dtype=np.int8)
+
+    def find(value: int) -> int:
+        while int(parent[value]) != value:
+            parent[value] = parent[int(parent[value])]
+            value = int(parent[value])
+        return value
+
+    def union(left: int, right: int) -> None:
+        a, b = find(left), find(right)
+        if a == b:
+            return
+        if rank[a] < rank[b]:
+            a, b = b, a
+        parent[b] = a
+        if rank[a] == rank[b]:
+            rank[a] += 1
+
+    for face in mesh.face_vertex_indices:
+        union(int(face[0]), int(face[1]))
+        union(int(face[1]), int(face[2]))
+
+    face_groups: dict[int, list[int]] = {}
+    for face_index, face in enumerate(mesh.face_vertex_indices):
+        face_groups.setdefault(find(int(face[0])), []).append(face_index)
+
+    if len(face_groups) <= 1:
+        return [package]
+
+    ordered_groups = sorted(
+        face_groups.values(),
+        key=lambda indices: int(mesh.face_vertex_indices[np.asarray(indices, dtype=np.int32)].min()),
+    )
+    components: list[SLExportPackage] = []
+    for component_index, face_indices_list in enumerate(ordered_groups):
+        face_indices = np.asarray(face_indices_list, dtype=np.int32)
+        component_faces = mesh.face_vertex_indices[face_indices]
+        used_vertices = np.unique(component_faces.reshape(-1))
+        remap = np.full(mesh.vertex_count, -1, dtype=np.int32)
+        remap[used_vertices] = np.arange(used_vertices.size, dtype=np.int32)
+
+        component_mesh = MeshData(
+            name=f"{mesh.name}_component_{component_index:03d}",
+            positions=mesh.positions[used_vertices].copy(),
+            uvs=mesh.uvs.copy(),
+            normals=mesh.normals.copy(),
+            face_vertex_indices=remap[component_faces],
+            face_uv_indices=(
+                mesh.face_uv_indices[face_indices].copy()
+                if mesh.face_uv_indices is not None else None
+            ),
+            face_normal_indices=(
+                mesh.face_normal_indices[face_indices].copy()
+                if mesh.face_normal_indices is not None else None
+            ),
+            group_names=list(mesh.group_names),
+            face_group_indices=(
+                mesh.face_group_indices[face_indices].copy()
+                if mesh.face_group_indices is not None else None
+            ),
+            material_names=list(mesh.material_names),
+            face_material_indices=(
+                mesh.face_material_indices[face_indices].copy()
+                if mesh.face_material_indices is not None else None
+            ),
+            source_vertex_indices=(
+                mesh.source_vertex_indices[used_vertices].copy()
+                if mesh.source_vertex_indices is not None else None
+            ),
+            source_uv_indices=(
+                mesh.source_uv_indices.copy()
+                if mesh.source_uv_indices is not None else None
+            ),
+        )
+        component_mesh.validate()
+        component_weights = WeightData(
+            bone_names=list(weights.bone_names),
+            vertex_bone_indices=weights.vertex_bone_indices[used_vertices].copy(),
+            vertex_bone_weights=weights.vertex_bone_weights[used_vertices].copy(),
+        )
+        component_name = (
+            package.asset_name if component_index == 0
+            else f"{package.asset_name}_component_{component_index:03d}"
+        )
+        components.append(SLExportPackage(
+            mesh=component_mesh,
+            diffuse_texture=package.diffuse_texture,
+            skeleton=package.skeleton,
+            weights=component_weights,
+            output_dir=package.output_dir,
+            asset_name=component_name,
+        ))
+    return components
+
+
+def _merge_component_collada_files(
+    component_paths: list[Path],
+    output_path: Path,
+) -> None:
+    """Merge independently skinned component DAE files into one multi-controller DAE."""
+    if not component_paths:
+        raise ExportError("Cannot merge an empty set of COLLADA components.")
+    roots = [ET.parse(path).getroot() for path in component_paths]
+    merged_root = roots[0]
+    library_tags = (
+        "library_images",
+        "library_effects",
+        "library_materials",
+        "library_geometries",
+        "library_controllers",
+    )
+    ns = {"c": COLLADA_NS}
+    for source_root in roots[1:]:
+        for tag in library_tags:
+            qualified_tag = f"{{{COLLADA_NS}}}{tag}"
+            source_library = source_root.find(qualified_tag)
+            if source_library is None:
+                continue
+            target_library = merged_root.find(qualified_tag)
+            if target_library is None:
+                target_library = ET.SubElement(merged_root, qualified_tag)
+            target_library.extend(list(source_library))
+
+        target_scene = merged_root.find("c:library_visual_scenes/c:visual_scene", ns)
+        source_scene = source_root.find("c:library_visual_scenes/c:visual_scene", ns)
+        if target_scene is None or source_scene is None:
+            raise ExportError("Cannot merge COLLADA components without visual_scene nodes.")
+        for child in list(source_scene):
+            if child.attrib.get("type") != "JOINT":
+                target_scene.append(child)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ET.ElementTree(merged_root).write(output_path, encoding="utf-8", xml_declaration=True)
+
+
+def export_sl_collada(package: SLExportPackage) -> Path:
+    """Export a complete SL mesh; disconnected skinned components get independent Viewer models."""
+    components = _split_skinned_mesh_components(package)
+    if len(components) == 1:
+        dae_path = _export_sl_collada_single_mesh(package)
+        validate_collada_dae(dae_path)
+        write_export_manifest(package, dae_path)
+        return dae_path
+
+    output_dir = Path(package.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = output_dir / f".{package.asset_name}_components"
+    if temp_dir.exists():
+        shutil.rmtree(temp_dir)
+    temp_dir.mkdir(parents=True)
+    component_paths: list[Path] = []
+    try:
+        for component in components:
+            component.output_dir = temp_dir
+            component_paths.append(_export_sl_collada_single_mesh(component))
+
+        # Component DAE files reference their own texture images by filename.
+        for asset in temp_dir.iterdir():
+            if asset.is_file() and asset.suffix.lower() not in {".dae"}:
+                shutil.copy2(asset, output_dir / asset.name)
+
+        output_path = output_dir / f"{package.asset_name}.dae"
+        _merge_component_collada_files(component_paths, output_path)
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    validate_collada_dae(output_path)
+    write_export_manifest(package, output_path)
+    return output_path
+
 def validate_collada_dae(dae_path: str | Path) -> None:
     """Parse and verify exported Collada .dae structure."""
     path = Path(dae_path)
@@ -297,10 +501,24 @@ def validate_collada_dae(dae_path: str | Path) -> None:
     tree = ET.parse(path)
     root = tree.getroot()
     ns = {"c": COLLADA_NS}
+    try:
+        validate_collada_asset_references(path)
+    except (FileNotFoundError, ValueError) as exc:
+        raise ExportError(f"Collada asset reference validation failed: {exc}") from exc
     if root.find("c:library_geometries/c:geometry", ns) is None:
         raise ExportError("Collada DAE missing geometry.")
     if root.find("c:library_visual_scenes/c:visual_scene", ns) is None:
         raise ExportError("Collada DAE missing visual_scene.")
+
+    # Structural XML parsing alone is insufficient for skinning: Second Life
+    # reads JOINT/IBM arrays and the interleaved vertex_weights stream by index.
+    from human2sl.core.collada_viewer_audit import audit_collada_skin_for_viewer
+    from human2sl.logging_config import ValidationError
+
+    try:
+        audit_collada_skin_for_viewer(path)
+    except (ValidationError, ValueError, KeyError, IndexError) as exc:
+        raise ExportError(f"Collada Viewer skin audit failed: {exc}") from exc
 
 
 def export_sl_collada_stub(package: SLExportPackage) -> Path:

@@ -170,27 +170,12 @@ def test_mapped_rig_to_collada_export_pipeline(tmp_path: Path) -> None:
     source.validate_hierarchy()
     source.recompute_global_transforms()
 
-    target_bones = {
-        "root": BentoBone(name="root", children=[
-            "mShoulderLeft", "mWristLeft", "mShoulderRight", "mWristRight"
-        ]),
-        "mShoulderLeft": BentoBone(name="mShoulderLeft", parent="root"),
-        "mWristLeft": BentoBone(
-            name="mWristLeft", parent="root",
-            local_transform=_make_mat4((2.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-        ),
-        "mShoulderRight": BentoBone(name="mShoulderRight", parent="root"),
-        "mWristRight": BentoBone(
-            name="mWristRight", parent="root",
-            local_transform=_make_mat4((2.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-        ),
-    }
-    target = BentoSkeleton(
-        "sl_fixture", "1.0", CoordinateSystem.SL_Z_UP,
-        bones=target_bones, root_bone="root"
+    from human2sl.core.skeleton_engine import load_sl_bento_skeleton
+
+    target = load_sl_bento_skeleton(
+        Path(__file__).resolve().parents[1]
+        / "assets/reference/sl_avatar/avatar_skeleton.xml"
     )
-    target.validate_hierarchy()
-    target.recompute_global_transforms()
     mapping = prepare_makehuman_to_sl_rig(source, target)
     mesh = load_llm(SL_HEAD_LLM)
     dae = export_mapped_sl_collada(

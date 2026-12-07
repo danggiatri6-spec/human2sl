@@ -26,8 +26,24 @@ def load_texture(path: str | Path) -> TextureData:
     return TextureData(pixels=pixels, name=tex_path.stem, source_path=tex_path)
 
 
+def validate_texture_data(texture: TextureData) -> None:
+    """Reject pixel buffers that cannot be represented as a valid SL RGB/RGBA texture."""
+    pixels = np.asarray(texture.pixels)
+    if pixels.ndim != 3 or pixels.shape[2] not in (3, 4):
+        raise AssetLoadError(
+            f"Texture '{texture.name}' must have shape (height, width, 3|4); got {pixels.shape}."
+        )
+    if pixels.shape[0] <= 0 or pixels.shape[1] <= 0:
+        raise AssetLoadError(f"Texture '{texture.name}' has an empty image dimension.")
+    if pixels.dtype != np.uint8:
+        raise AssetLoadError(
+            f"Texture '{texture.name}' pixels must use uint8 values; got {pixels.dtype}."
+        )
+
+
 def save_texture(texture: TextureData, path: str | Path) -> Path:
-    """Save TextureData to disk."""
+    """Save validated RGB/RGBA TextureData to disk."""
+    validate_texture_data(texture)
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img = Image.fromarray(texture.pixels, mode="RGBA" if texture.channels == 4 else "RGB")

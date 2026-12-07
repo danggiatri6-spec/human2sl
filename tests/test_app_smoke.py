@@ -30,3 +30,55 @@ def test_main_window_loads_obj_splits_and_analyzes_uv_offscreen() -> None:
 
     window.close()
     app.processEvents()
+
+
+def test_export_requires_confirmation_before_approximate_weights(tmp_path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.load_obj_file(FIXTURE_OBJ)
+    monkeypatch.setattr(
+        "human2sl.app.main_window.QFileDialog.getExistingDirectory",
+        lambda *args, **kwargs: str(tmp_path),
+    )
+    monkeypatch.setattr(
+        "human2sl.app.main_window.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+    called = []
+    monkeypatch.setattr(window, "export_sl_package", lambda path: called.append(path) or [])
+
+    window._on_export_sl()
+
+    assert called == []
+    window.close()
+    app.processEvents()
+
+
+def test_export_can_continue_after_explicit_approximate_weight_consent(tmp_path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.load_obj_file(FIXTURE_OBJ)
+    monkeypatch.setattr(
+        "human2sl.app.main_window.QFileDialog.getExistingDirectory",
+        lambda *args, **kwargs: str(tmp_path),
+    )
+    monkeypatch.setattr(
+        "human2sl.app.main_window.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr(
+        "human2sl.app.main_window.QMessageBox.information",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Ok,
+    )
+    called = []
+    monkeypatch.setattr(window, "export_sl_package", lambda path: called.append(path) or [])
+
+    window._on_export_sl()
+
+    assert called == [str(tmp_path)]
+    window.close()
+    app.processEvents()

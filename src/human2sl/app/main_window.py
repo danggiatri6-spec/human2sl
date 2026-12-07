@@ -21,12 +21,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from human2sl.core.avatar_weight_pipeline import transfer_region_weights_from_makehuman
 from human2sl.core.coordinate_engine import CoordinateSystem, apply_transform_to_mesh, normalize_avatar_orientation
 from human2sl.core.export_engine import SLExportPackage, export_sl_collada, validate_collada_dae
 from human2sl.core.mesh_engine import compute_vertex_normals, extract_group, load_obj
 from human2sl.core.models import MeshData, TextureData, UVMapData
 from human2sl.core.pose_normalization import normalize_full_body_to_sl, normalize_pose_to_sl
-from human2sl.core.skeleton_engine import BentoSkeleton, load_sl_bento_skeleton
+from human2sl.core.skeleton_engine import (
+    BentoSkeleton, convert_skeleton_coordinate_system, load_makehuman_skeleton, load_sl_bento_skeleton,
+)
 from human2sl.core.skin_pipeline import run_full_avatar_skin_pipeline
 from human2sl.core.split_engine import HeadBodySplitResult, split_head_and_body
 from human2sl.core.texture_engine import create_checker_texture, load_texture
@@ -38,7 +41,10 @@ from human2sl.core.uv_analysis import (
 )
 from human2sl.core.uv_engine import analyze_uv_stats, extract_uv_map, render_uv_layout_image
 from human2sl.core.uv_relayout import relayout_uvs_to_sl
+from human2sl.core.weight_diagnostics import build_weight_diagnostic_report, write_weight_diagnostic_report
 from human2sl.core.weight_engine import compute_bento_weights
+from human2sl.core.weight_transfer import load_makehuman_weights
+from human2sl.core.skeleton_mapping import map_makehuman_to_sl_skeleton
 from human2sl.io.llm_loader import load_llm
 from human2sl.io.makehuman_importer import import_makehuman_obj
 from human2sl.logging_config import Human2SLError
@@ -83,6 +89,12 @@ class MainWindow(QMainWindow):
         self._sl_skeleton: Optional[BentoSkeleton] = None
         self._z_up_aligned: bool = False
         self._prealigned_split: Optional[HeadBodySplitResult] = None
+        self._source_mesh_full: Optional[MeshData] = None
+        self._source_transform = None
+        fixture_root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS") else Path(__file__).resolve().parents[3]
+        fixture_dir = fixture_root / "tests" / "fixtures" / "makehuman"
+        self._mhw_path: Optional[Path] = fixture_dir / "default_weights.mhw" if (fixture_dir / "default_weights.mhw").is_file() else None
+        self._mhskel_path: Optional[Path] = fixture_dir / "default.mhskel" if (fixture_dir / "default.mhskel").is_file() else None
 
         self.viewport = GLViewport(self)
         self.setCentralWidget(self.viewport)
@@ -155,6 +167,14 @@ class MainWindow(QMainWindow):
         open_obj_act.triggered.connect(self._on_open_obj)
         file_menu.addAction(open_obj_act)
 
+        open_weights_act = QAction("Load MakeHuman Weights (.mhw)...", self)
+        open_weights_act.triggered.connect(self._on_open_mhw)
+        file_menu.addAction(open_weights_act)
+
+        open_rig_act = QAction("Load MakeHuman Skeleton (.mhskel)...", self)
+        open_rig_act.triggered.connect(self._on_open_mhskel)
+        file_menu.addAction(open_rig_act)
+
         toolbar.addSeparator()
 
         split_act = QAction("Split Head/Body", self)
@@ -220,9 +240,11 @@ class MainWindow(QMainWindow):
 
     def _align_makehuman_to_sl_tpose(self, raw_mesh: MeshData) -> tuple[MeshData, Optional[HeadBodySplitResult]]:
         """Convert MakeHuman Y-up A-pose mesh to SL Z-up T-pose matching BentoSkeleton."""
+        orientation_source = self._source_mesh_full if self._source_mesh_full is not None else raw_mesh
         _, tf = normalize_avatar_orientation(
-            raw_mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+            orientation_source, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
         )
+        self._source_transform = tf
         split_hb = split_head_and_body(raw_mesh)
         mh_head = apply_transform_to_mesh(split_hb.head_mesh, tf)
         mh_body = apply_transform_to_mesh(split_hb.body_mesh, tf)
@@ -274,7 +296,9 @@ class MainWindow(QMainWindow):
         target_name = "african-male-young.target" if preset.lower() == "male" else "african-female-young.target"
         target_path = mh_dir / target_name
         targets = [target_path] if target_path.is_file() else None
+        full_bundle = import_makehuman_obj(base_obj, target_paths=targets, body_group_only=False)
         bundle = import_makehuman_obj(base_obj, target_paths=targets, body_group_only=True)
+        self._source_mesh_full = full_bundle.mesh
         self._obj_path = base_obj
         self._target_paths = targets
         aligned, aligned_split = self._align_makehuman_to_sl_tpose(bundle.mesh)
@@ -285,6 +309,12 @@ class MainWindow(QMainWindow):
         self._obj_path = Path(path)
         self._target_paths = None
         raw_mesh = load_obj(path)
+        self._source_mesh_full = raw_mesh
+        self._source_transform = None
+        # A custom OBJ invalidates the bundled fixture rig/weights until the user
+        # explicitly loads matching files for this exact source vertex domain.
+        self._mhw_path = None
+        self._mhskel_path = None
         mesh = extract_group(raw_mesh, "body") if "body" in raw_mesh.group_names else raw_mesh
         self._apply_loaded_mesh(mesh, Path(path).name, z_up_aligned=False)
 
@@ -377,9 +407,11 @@ class MainWindow(QMainWindow):
             head_sl = self._split.head_mesh
             body_sl = self._split.body_mesh
         else:
+            orientation_source = self._source_mesh_full if self._source_mesh_full is not None else self._mesh
             _, tf = normalize_avatar_orientation(
-                self._mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+                orientation_source, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
             )
+            self._source_transform = tf
             head_sl = apply_transform_to_mesh(self._split.head_mesh, tf)
             body_sl = apply_transform_to_mesh(self._split.body_mesh, tf)
 
@@ -427,12 +459,50 @@ class MainWindow(QMainWindow):
                 ("avatar_body", body_sl, body_tex),
             ]
 
-        for part_name, part_mesh, part_tex in parts:
-            weights = (
-                compute_bento_weights(part_mesh, self._sl_skeleton, mapped_only=False)
-                if self._sl_skeleton is not None
-                else None
+        real_weight_mapping = None
+        source_weights = None
+        if bool(self._mhw_path) != bool(self._mhskel_path):
+            raise Human2SLError("请同时加载匹配的 MakeHuman .mhw 权重文件和 .mhskel 骨架文件。")
+        if self._mhw_path and self._mhskel_path:
+            if self._source_mesh_full is None:
+                raise Human2SLError("缺少完整源 OBJ 顶点域，无法安全匹配 MakeHuman 权重。")
+            if self._source_transform is None:
+                raise Human2SLError("缺少 MakeHuman 到 SL 的坐标变换，无法转换源骨架。")
+            if self._sl_skeleton is None:
+                raise Human2SLError("Second Life Bento skeleton is unavailable; cannot map MakeHuman weights.")
+            source_weights = load_makehuman_weights(
+                self._mhw_path, vertex_count=self._source_mesh_full.vertex_count
             )
+            source_rig = load_makehuman_skeleton(self._mhskel_path, self._source_mesh_full)
+            source_rig_sl = convert_skeleton_coordinate_system(source_rig, self._source_transform)
+            real_weight_mapping = map_makehuman_to_sl_skeleton(source_rig_sl, self._sl_skeleton)
+
+        for part_name, part_mesh, part_tex in parts:
+            if self._sl_skeleton is None:
+                weights = None
+            elif source_weights is not None and real_weight_mapping is not None:
+                transfer = transfer_region_weights_from_makehuman(
+                    source_weights, part_mesh, real_weight_mapping, self._sl_skeleton,
+                    strict_fanout=False,
+                )
+                weights = transfer.weights
+                diagnostic = build_weight_diagnostic_report(transfer.resolution, part_mesh)
+                diagnostic["source_provenance"] = {
+                    "source_vertex_count": transfer.source_vertex_count,
+                    "mapped_mesh_vertices": transfer.mapped_mesh_vertices,
+                    "unmapped_mesh_vertices": transfer.unmapped_mesh_vertices,
+                    "source_weighted_mesh_vertices": transfer.source_weighted_mesh_vertices,
+                    "mesh_vertices_without_source_weight": transfer.mesh_vertices_without_source_weight,
+                    "source_weight_file": self._mhw_path.name if self._mhw_path else None,
+                    "source_skeleton_file": self._mhskel_path.name if self._mhskel_path else None,
+                    "transfer_method": "exact_source_vertex_provenance_plus_bento_bind_space_fanout",
+                }
+                diagnostics_dir = out / "weight-diagnostics"
+                json_path = diagnostics_dir / f"{part_name}-weights.json"
+                markdown_path = diagnostics_dir / f"{part_name}-weights.md"
+                write_weight_diagnostic_report(diagnostic, json_path, markdown_path)
+            else:
+                weights = compute_bento_weights(part_mesh, self._sl_skeleton, mapped_only=False)
             pkg = SLExportPackage(
                 mesh=part_mesh,
                 diffuse_texture=part_tex,
@@ -445,7 +515,8 @@ class MainWindow(QMainWindow):
             validate_collada_dae(dae)
             exported.append(dae)
 
-        self.statusBar().showMessage(f"Exported {len(exported)} SL assets to {out}")
+        mode = "authentic MakeHuman MHW" if source_weights is not None else "approximate fallback weights"
+        self.statusBar().showMessage(f"Exported {len(exported)} SL assets to {out} ({mode})")
         return exported
 
     def _on_export_sl(self) -> None:
@@ -455,6 +526,29 @@ class MainWindow(QMainWindow):
         out_dir = QFileDialog.getExistingDirectory(self, "Select Second Life Export Directory")
         if not out_dir:
             return
+
+        has_mhw = bool(self._mhw_path)
+        has_mhskel = bool(self._mhskel_path)
+        if has_mhw != has_mhskel:
+            QMessageBox.warning(
+                self,
+                "Incomplete MakeHuman Rig",
+                "Authentic MakeHuman weights require both a matching .mhw and .mhskel file. "
+                "Load the missing file before exporting.",
+            )
+            return
+        if not has_mhw:
+            choice = QMessageBox.question(
+                self,
+                "Approximate Weights",
+                "No MakeHuman .mhw/.mhskel pair is loaded. The export will use approximate "
+                "distance-based weights, which may deform poorly in Second Life. "
+                "For best results, load the matching source files.\n\nContinue with approximate weights?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
         try:
             files = self.export_sl_package(out_dir)
             QMessageBox.information(
@@ -477,6 +571,22 @@ class MainWindow(QMainWindow):
         except Human2SLError as exc:
             logger.exception("Failed to load OBJ")
             QMessageBox.critical(self, "Load Error", str(exc))
+
+    def _on_open_mhw(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Open MakeHuman Weight File", "", "MakeHuman Weights (*.mhw *.jsonw);;All Files (*)"
+        )
+        if file_path:
+            self._mhw_path = Path(file_path)
+            self.statusBar().showMessage(f"Loaded MakeHuman weights: {self._mhw_path.name}")
+
+    def _on_open_mhskel(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Open MakeHuman Skeleton", "", "MakeHuman Skeleton (*.mhskel);;All Files (*)"
+        )
+        if file_path:
+            self._mhskel_path = Path(file_path)
+            self.statusBar().showMessage(f"Loaded MakeHuman skeleton: {self._mhskel_path.name}")
 
     def _on_open_texture(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(

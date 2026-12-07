@@ -1,0 +1,68 @@
+name: Windows desktop build
+
+on:
+  push:
+    branches:
+      - "feat/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Create build environment
+        shell: pwsh
+        run: py -3.12 -m venv .venv
+
+      - name: Install app and build dependencies
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+
+      - name: Run full test suite on Windows
+        shell: pwsh
+        run: .\.venv\Scripts\python.exe -m pytest -v
+
+      - name: Build standalone desktop application
+        shell: pwsh
+        run: .\.venv\Scripts\pyinstaller.exe --noconfirm --clean packaging\human2sl.spec
+
+      - name: Verify executable and bundled MakeHuman fixtures
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\human2sl\human2sl.exe")) {
+            throw "PyInstaller executable was not created."
+          }
+          $weights = Get-ChildItem -Path "dist\human2sl" -Recurse -Filter "default_weights.mhw" | Select-Object -First 1
+          $skeleton = Get-ChildItem -Path "dist\human2sl" -Recurse -Filter "default.mhskel" | Select-Object -First 1
+          if (-not $weights -or -not $skeleton) {
+            throw "Bundled MakeHuman MHW/MHSKEL fixtures are missing from the Windows package."
+          }
+          Write-Output "Executable: dist\human2sl\human2sl.exe"
+          Write-Output "MHW fixture: $($weights.FullName)"
+          Write-Output "MHSKEL fixture: $($skeleton.FullName)"
+
+      - name: Upload portable Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: human2sl-windows-portable
+          path: dist/human2sl/
+          if-no-files-found: error
+          retention-days: 14

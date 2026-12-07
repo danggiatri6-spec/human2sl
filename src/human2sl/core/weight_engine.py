@@ -11,7 +11,7 @@ from human2sl.core.models import MeshData, WeightData
 from human2sl.core.skeleton_engine import BentoSkeleton
 from human2sl.core.skeleton_mapping import SkeletonMappingResult
 from human2sl.logging_config import ValidationError
-from human2sl.specs.sl_spec import SL_MAX_BONE_INFLUENCES
+from human2sl.specs.sl_spec import SL_MAX_BONE_INFLUENCES, SL_MAX_JOINTS_PER_MESH_OBJECT
 
 
 def normalize_weights(weights: WeightData) -> WeightData:
@@ -126,3 +126,60 @@ def compute_mapped_bento_weights(
         max_influences=max_influences,
         mapped_only=True,
     )
+
+
+
+def compact_weight_palette(
+    weights: WeightData,
+    max_joints: int = SL_MAX_JOINTS_PER_MESH_OBJECT,
+    required_bone_names: Tuple[str, ...] = (),
+) -> tuple[WeightData, Dict[int, int]]:
+    """Compact positive influences and append explicitly required Viewer rig joints.
+
+    The returned mapping maps original bone indices to compact palette indices.
+    Used bones retain their original stable order; required-but-unused bones are
+    appended in the supplied order. Zero-weight slots referencing removed bones
+    are redirected to index 0. No positive influence is dropped or altered.
+    Meshes exceeding max_joints are rejected, never truncated.
+    """
+    if weights.vertex_bone_weights.ndim == 2 and not np.any(weights.vertex_bone_weights > 0.0):
+        raise ValidationError("Cannot compact an empty skin palette with no positive influences.")
+    validate_weights_for_sl(weights)
+    if max_joints < 1:
+        raise ValidationError("max_joints must be positive.")
+
+    used_indices = sorted({
+        int(index)
+        for index in weights.vertex_bone_indices[weights.vertex_bone_weights > 0.0]
+    })
+    if not used_indices:
+        raise ValidationError("Cannot compact an empty skin palette with no positive influences.")
+    if len(set(required_bone_names)) != len(required_bone_names) or any(not name for name in required_bone_names):
+        raise ValidationError("Required Viewer bone names must be non-empty and unique.")
+
+    compact_names = [weights.bone_names[index] for index in used_indices]
+    for name in required_bone_names:
+        if name not in compact_names:
+            compact_names.append(name)
+    if len(compact_names) > max_joints:
+        raise ValidationError(
+            f"Mesh palette needs {len(compact_names)} joints including required Viewer rig bones; "
+            f"limit is {max_joints}. Split the mesh or revise the rig; weights were not truncated."
+        )
+
+    name_to_new = {name: index for index, name in enumerate(compact_names)}
+    old_to_new = {old_index: name_to_new[weights.bone_names[old_index]] for old_index in used_indices}
+    compact_indices = np.zeros_like(weights.vertex_bone_indices, dtype=np.int32)
+    for old_index, bone_name in enumerate(weights.bone_names):
+        if bone_name in name_to_new:
+            compact_indices[weights.vertex_bone_indices == old_index] = name_to_new[bone_name]
+
+    compact = WeightData(
+        bone_names=compact_names,
+        vertex_bone_indices=compact_indices,
+        vertex_bone_weights=weights.vertex_bone_weights.copy(),
+    )
+    validate_weights_for_sl(compact)
+    if len(compact.bone_names) != len(set(compact.bone_names)):
+        raise ValidationError("Compacted palette contains duplicate joint names.")
+    return compact, old_to_new
