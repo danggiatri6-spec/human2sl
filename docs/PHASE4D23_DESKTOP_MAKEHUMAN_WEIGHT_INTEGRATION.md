@@ -30,7 +30,7 @@ This stage deliberately uses exact source-vertex provenance rather than a neares
 
 ## Conservative fan-out behavior
 
-Known source-group fan-outs are resolved by the existing Bento bind-space geometry stage. The desktop integration uses diagnostic mode (`strict_fanout=False`) so unresolved fan-out assignments are retained in the report and receive the existing explicit root fallback. This is not a claim that all fan-outs are anatomically solved. Review the per-region diagnostic's ambiguous, out-of-range, unresolved, and root-fallback counts before treating an export as production-ready.
+Known source-group fan-outs are resolved by the Bento bind-space geometry stage. The desktop integration uses diagnostic mode (`strict_fanout=False`): in-range vertices receive a softmax blend across candidate bones even when no single candidate dominates, while out-of-range vertices remain explicitly reported and use the existing root fallback only when no other source group supplies a mapped influence. Strict mode still rejects ambiguous and out-of-range cases. This is not a claim that every fan-out is anatomically solved. Review the per-region ambiguous, soft-assigned, out-of-range, unresolved, and root-fallback counts before treating an export as production-ready.
 
 The transfer does not silently copy or invent source bone weights. It preserves the original sparse group values through source vertex IDs, then applies the existing Bento mapping and influence normalization rules.
 
