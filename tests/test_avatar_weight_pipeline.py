@@ -215,12 +215,12 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
                 "position_z_quantiles": np.quantile(group_positions[:, 2], [0.0, 0.25, 0.5, 0.75, 0.95, 1.0]).tolist() if group_indices.size else [],
             }
         report["source_bone_positions"] = {
-            name: mapping.mh_skeleton.bones[name].world_position.tolist()
+            name: list(mapping.mh_skeleton.bones[name].world_position)
             for name in ("upperleg01.L", "upperleg02.L", "lowerleg01.L", "lowerleg02.L", "foot.L", "toe1-1.L", "upperleg01.R", "upperleg02.R", "lowerleg01.R", "lowerleg02.R", "foot.R", "toe1-1.R")
             if name in mapping.mh_skeleton.bones
         }
         report["target_bone_positions"] = {
-            name: mapping.sl_skeleton.bones[name].world_position.tolist()
+            name: list(mapping.sl_skeleton.bones[name].world_position)
             for name in ("mHipLeft", "mKneeLeft", "mAnkleLeft", "mFootLeft", "mToeLeft", "mHipRight", "mKneeRight", "mAnkleRight", "mFootRight", "mToeRight")
             if name in mapping.sl_skeleton.bones
         }
