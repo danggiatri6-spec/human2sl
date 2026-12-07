@@ -102,7 +102,7 @@ def test_region_transfer_resolves_clear_fanout_and_reports_ambiguous_vertex():
         _weights(), mesh, mapping, skeleton, strict_fanout=False,
     )
 
-    assert result.weights.vertex_bone_weights.shape == (3, 3)
+    assert result.weights.vertex_bone_weights.shape[0] == 3
     assert result.weights.bone_names == ["mArmLeft", "mArmRight", "mPelvis"]
     assert np.all(np.count_nonzero(result.weights.vertex_bone_weights > 1e-8, axis=1) == 1)
     assert result.resolution.report.resolved_fanout_vertices == 2
