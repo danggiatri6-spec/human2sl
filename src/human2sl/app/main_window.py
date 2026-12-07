@@ -240,8 +240,9 @@ class MainWindow(QMainWindow):
 
     def _align_makehuman_to_sl_tpose(self, raw_mesh: MeshData) -> tuple[MeshData, Optional[HeadBodySplitResult]]:
         """Convert MakeHuman Y-up A-pose mesh to SL Z-up T-pose matching BentoSkeleton."""
+        orientation_source = self._source_mesh_full if self._source_mesh_full is not None else raw_mesh
         _, tf = normalize_avatar_orientation(
-            raw_mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+            orientation_source, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
         )
         self._source_transform = tf
         split_hb = split_head_and_body(raw_mesh)
@@ -406,8 +407,9 @@ class MainWindow(QMainWindow):
             head_sl = self._split.head_mesh
             body_sl = self._split.body_mesh
         else:
+            orientation_source = self._source_mesh_full if self._source_mesh_full is not None else self._mesh
             _, tf = normalize_avatar_orientation(
-                self._mesh, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
+                orientation_source, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP
             )
             self._source_transform = tf
             head_sl = apply_transform_to_mesh(self._split.head_mesh, tf)
