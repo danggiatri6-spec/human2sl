@@ -11,6 +11,7 @@ a = Analysis(
     datas=[
         ("../assets/reference/sl_avatar", "assets/reference/sl_avatar"),
         ("../assets/reference/makehuman", "assets/reference/makehuman"),
+        ("../tests/fixtures/makehuman", "tests/fixtures/makehuman"),
     ],
     hiddenimports=hidden_imports,
     hookspath=[],
