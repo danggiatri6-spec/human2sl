@@ -112,3 +112,84 @@ def test_region_transfer_resolves_clear_fanout_and_reports_ambiguous_vertex():
     assert result.mapped_mesh_vertices == 3
     assert result.mesh_vertices_without_source_weight == 0
     assert np.allclose(result.weights.vertex_bone_weights.sum(axis=1), 1.0)
+
+
+def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_path):
+    """Exercise the same provenance path used by the desktop's three-region export."""
+    from pathlib import Path
+
+    from human2sl.core.coordinate_engine import (
+        CoordinateSystem,
+        apply_transform_to_mesh,
+        normalize_avatar_orientation,
+    )
+    from human2sl.core.export_engine import SLExportPackage, export_sl_collada, validate_collada_dae
+    from human2sl.core.pose_normalization import normalize_full_body_to_sl, normalize_pose_to_sl
+    from human2sl.core.skeleton_engine import (
+        convert_skeleton_coordinate_system,
+        load_makehuman_skeleton,
+        load_sl_bento_skeleton,
+    )
+    from human2sl.core.skeleton_mapping import map_makehuman_to_sl_skeleton
+    from human2sl.core.split_engine import split_head_and_body
+    from human2sl.core.uv_relayout import relayout_uvs_to_sl
+    from human2sl.core.weight_transfer import load_makehuman_weights
+    from human2sl.io.llm_loader import load_llm
+    from human2sl.core.mesh_engine import load_obj
+
+    root = Path(__file__).resolve().parents[1]
+    source_full = load_obj(root / "assets/reference/makehuman/base.obj")
+    source_weights = load_makehuman_weights(
+        root / "tests/fixtures/makehuman/default_weights.mhw",
+        vertex_count=source_full.vertex_count,
+    )
+    source_rig = load_makehuman_skeleton(
+        root / "tests/fixtures/makehuman/default.mhskel", source_full,
+    )
+    _, transform = normalize_avatar_orientation(
+        source_full, CoordinateSystem.MAKEHUMAN_Y_UP, CoordinateSystem.SL_Z_UP,
+    )
+    source_rig_sl = convert_skeleton_coordinate_system(source_rig, transform)
+    sl_ref = root / "assets/reference/sl_avatar"
+    target_skeleton = load_sl_bento_skeleton(sl_ref / "avatar_skeleton.xml")
+    mapping = map_makehuman_to_sl_skeleton(source_rig_sl, target_skeleton)
+
+    split = split_head_and_body(source_full)
+    head_source = apply_transform_to_mesh(split.head_mesh, transform)
+    body_source = apply_transform_to_mesh(split.body_mesh, transform)
+    head_target = load_llm(sl_ref / "head/avatar_head.llm")
+    upper_target = load_llm(sl_ref / "upper/avatar_upper_body.llm")
+    lower_target = load_llm(sl_ref / "lower/avatar_lower_body.llm")
+    head_source = normalize_pose_to_sl(head_source, head_target, "head").normalized_mesh
+    body_source = normalize_full_body_to_sl(
+        body_source, upper_target, lower_target,
+    )
+    head_parts, _ = relayout_uvs_to_sl(head_source, {"head": head_target})
+    body_parts, _ = relayout_uvs_to_sl(
+        body_source, {"upper": upper_target, "lower": lower_target},
+    )
+    regions = {**head_parts, **body_parts}
+    assert set(regions) == {"head", "upper", "lower"}
+
+    for region, mesh in regions.items():
+        transferred = transfer_region_weights_from_makehuman(
+            source_weights, mesh, mapping, target_skeleton, strict_fanout=False,
+        )
+        assert transferred.weights.vertex_bone_indices.shape[0] == mesh.vertex_count
+        assert transferred.source_weighted_mesh_vertices > 0
+        assert transferred.mesh_vertices_without_source_weight == 0
+        assert transferred.unmapped_mesh_vertices == 0
+        assert transferred.resolution.report.max_influences <= 4
+        np.testing.assert_allclose(
+            transferred.weights.vertex_bone_weights.sum(axis=1),
+            np.ones(mesh.vertex_count), atol=1e-5,
+        )
+        dae = export_sl_collada(SLExportPackage(
+            mesh=mesh,
+            skeleton=target_skeleton,
+            weights=transferred.weights,
+            output_dir=tmp_path,
+            asset_name=f"provenance_{region}",
+        ))
+        validate_collada_dae(dae)
+        assert dae.is_file()
