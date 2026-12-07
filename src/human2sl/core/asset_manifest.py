@@ -111,5 +111,5 @@ def write_export_manifest(package, dae_path: str | Path) -> Path:
     if source_path and Path(source_path).is_file():
         manifest["source_files"].append(_file_record(Path(source_path), root))
     output = root / "manifest.json"
-    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return output
