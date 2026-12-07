@@ -25,6 +25,21 @@ from human2sl.core.weight_transfer import MakeHumanWeights
 from human2sl.logging_config import ValidationError
 
 
+# Surface-to-rig centerline tolerances calibrated from the pinned MakeHuman/SL
+# reference meshes. Limbs retain the conservative 0.10 m default.
+DEFAULT_FANOUT_DISTANCE_GATES_M = {
+    "head": 0.13,
+    "spine01": 0.30,
+    "jaw": 0.20,
+    "pelvis.L": 0.25,
+    "pelvis.R": 0.25,
+    "upperleg02.L": 0.30,
+    "upperleg02.R": 0.30,
+    "lowerleg02.L": 0.20,
+    "lowerleg02.R": 0.20,
+}
+
+
 @dataclass
 class RegionWeightTransferResult:
     """Final exported weights plus provenance and fan-out diagnostics."""
@@ -118,6 +133,7 @@ def transfer_region_weights_from_makehuman(
     max_segment_distance_m: float = 0.10,
     distance_temperature_m: float = 0.012,
     min_dominant_probability: float = 0.60,
+    max_segment_distance_by_group_m: dict[str, float] | None = None,
 ) -> RegionWeightTransferResult:
     """Transfer authentic MHW assignments to a final split/UV-relayout region.
 
@@ -135,6 +151,11 @@ def transfer_region_weights_from_makehuman(
         max_segment_distance_m=max_segment_distance_m,
         distance_temperature_m=distance_temperature_m,
         min_dominant_probability=min_dominant_probability,
+        max_segment_distance_by_group_m=(
+            DEFAULT_FANOUT_DISTANCE_GATES_M
+            if max_segment_distance_by_group_m is None
+            else max_segment_distance_by_group_m
+        ),
     )
     return RegionWeightTransferResult(
         resolution=resolution,
