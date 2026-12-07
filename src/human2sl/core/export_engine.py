@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from human2sl.core.models import MeshData, SkeletonData, TextureData, WeightData
+from human2sl.core.asset_manifest import write_export_manifest
 from human2sl.core.skeleton_engine import BentoSkeleton, validate_skeleton_for_sl
 from human2sl.core.texture_engine import save_texture, validate_texture_data
 from human2sl.core.weight_engine import compact_weight_palette, validate_weights_for_sl
@@ -461,7 +462,9 @@ def export_sl_collada(package: SLExportPackage) -> Path:
     """Export a complete SL mesh; disconnected skinned components get independent Viewer models."""
     components = _split_skinned_mesh_components(package)
     if len(components) == 1:
-        return _export_sl_collada_single_mesh(package)
+        dae_path = _export_sl_collada_single_mesh(package)
+        write_export_manifest(package, dae_path)
+        return dae_path
 
     output_dir = Path(package.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -486,6 +489,7 @@ def export_sl_collada(package: SLExportPackage) -> Path:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
     validate_collada_dae(output_path)
+    write_export_manifest(package, output_path)
     return output_path
 
 def validate_collada_dae(dae_path: str | Path) -> None:
