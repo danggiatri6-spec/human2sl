@@ -124,12 +124,15 @@ def test_non_strict_geometric_fanout_reports_ambiguity_and_uses_explicit_root_fa
         strict=False,
     )
     assert result.report.ambiguous_fanout_vertices == 1
+    assert result.report.soft_assigned_fanout_vertices == 1
     assert result.unresolved["head"].tolist() == [0]
-    assert result.report.vertices_root_fallback == 1
-    slot = int(np.argmax(result.weights.vertex_bone_weights[0]))
-    assert result.weights.bone_names[
-        int(result.weights.vertex_bone_indices[0, slot])
-    ] == "mPelvis"
+    assert result.report.vertices_root_fallback == 0
+    dense = np.zeros(len(result.weights.bone_names), dtype=np.float64)
+    for slot, bone_index in enumerate(result.weights.vertex_bone_indices[0]):
+        dense[int(bone_index)] += float(result.weights.vertex_bone_weights[0, slot])
+    assert dense[result.weights.bone_names.index("mA")] == pytest.approx(0.5, abs=1e-4)
+    assert dense[result.weights.bone_names.index("mB")] == pytest.approx(0.5, abs=1e-4)
+    assert dense[result.weights.bone_names.index("mPelvis")] == pytest.approx(0.0, abs=1e-6)
 
 
 def test_geometric_fanout_requires_sl_bind_space_skeleton():
