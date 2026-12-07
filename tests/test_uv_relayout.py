@@ -57,6 +57,15 @@ def test_builtin_export_produces_three_sl_parts(tmp_path: Path) -> None:
     exported = window.export_sl_package(tmp_path)
     names = sorted(p.name for p in exported if p.suffix == ".dae")
     assert names == ["avatar_head.dae", "avatar_lower.dae", "avatar_upper.dae"]
+    diagnostics_dir = tmp_path / "weight-diagnostics"
+    assert {p.name for p in diagnostics_dir.glob("*.json")} == {
+        "avatar_head-weights.json", "avatar_upper-weights.json", "avatar_lower-weights.json",
+    }
+    import json
+    for report_path in diagnostics_dir.glob("*.json"):
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        assert report["source_provenance"]["transfer_method"] == "exact_source_vertex_provenance_plus_bento_bind_space_fanout"
+        assert report["source_provenance"]["mesh_vertices_without_source_weight"] == 0
     for dae in exported:
         validate_collada_dae(dae)
     window.close()
