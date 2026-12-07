@@ -202,8 +202,9 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
         report = build_weight_diagnostic_report(transferred.resolution, mesh)
         remapped_groups, _ = remap_makehuman_weights_by_provenance(source_weights, mesh)
         report["source_group_geometry"] = {}
-        for group_report in transferred.resolution.report.groups:
-            group_name = group_report.source_group
+        geometry_groups = set(group_report.source_group for group_report in transferred.resolution.report.groups)
+        geometry_groups.update(name for name in ("upperleg01.L", "upperleg02.L", "lowerleg01.L", "lowerleg02.L", "foot.L", "toe1-1.L", "upperleg01.R", "upperleg02.R", "lowerleg01.R", "lowerleg02.R", "foot.R", "toe1-1.R") if name in remapped_groups.groups)
+        for group_name in sorted(geometry_groups):
             group_indices, group_values = remapped_groups.groups[group_name]
             group_positions = mesh.positions[group_indices]
             report["source_group_geometry"][group_name] = {
@@ -213,6 +214,16 @@ def test_real_makehuman_weights_follow_final_head_upper_lower_uv_relayout(tmp_pa
                 "position_max": group_positions.max(axis=0).tolist() if group_indices.size else [],
                 "position_z_quantiles": np.quantile(group_positions[:, 2], [0.0, 0.25, 0.5, 0.75, 0.95, 1.0]).tolist() if group_indices.size else [],
             }
+        report["source_bone_positions"] = {
+            name: mapping.mh_skeleton.bones[name].world_position.tolist()
+            for name in ("upperleg01.L", "upperleg02.L", "lowerleg01.L", "lowerleg02.L", "foot.L", "toe1-1.L", "upperleg01.R", "upperleg02.R", "lowerleg01.R", "lowerleg02.R", "foot.R", "toe1-1.R")
+            if name in mapping.mh_skeleton.bones
+        }
+        report["target_bone_positions"] = {
+            name: mapping.sl_skeleton.bones[name].world_position.tolist()
+            for name in ("mHipLeft", "mKneeLeft", "mAnkleLeft", "mFootLeft", "mToeLeft", "mHipRight", "mKneeRight", "mAnkleRight", "mFootRight", "mToeRight")
+            if name in mapping.sl_skeleton.bones
+        }
         report["source_provenance"] = {
             "source_vertex_count": transferred.source_vertex_count,
             "mapped_mesh_vertices": transferred.mapped_mesh_vertices,
