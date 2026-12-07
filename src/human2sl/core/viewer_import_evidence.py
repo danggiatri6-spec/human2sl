@@ -72,8 +72,44 @@ def build_viewer_import_evidence(
     position_sections = len(
         re.findall(r"^Positions for model:", importer_text, re.MULTILINE)
     )
-    weight_sections = len(
-        re.findall(r"^Weights for model:", importer_text, re.MULTILINE)
+    weight_headers = list(re.finditer(r"^Weights for model:\\s*(.+?)\\s*$", importer_text, re.MULTILINE))
+    weight_sections = len(weight_headers)
+    face_records = [
+        {"model": model, "face": int(face), "vertices": int(vertices), "indices": int(indices)}
+        for model, face, vertices, indices in re.findall(
+            r"^Model:\\s*(.+?)\\s+face\\s+(\\d+)\\s+has\\s+(\\d+)\\s+vertices\\s+and\\s+(\\d+)\\s+indices\\s*$",
+            importer_text, re.MULTILINE
+        )
+    ]
+    position_keys = re.findall(
+        r"^Positions for model:\\s*(.+?)\\s+face\\s+(\\d+)\\s*$",
+        importer_text, re.MULTILINE
+    )
+    index_keys = re.findall(
+        r"^Indices for model:\\s*(.+?)\\s+face\\s+(\\d+)\\s*$",
+        importer_text, re.MULTILINE
+    )
+    face_keys = [(item["model"], str(item["face"])) for item in face_records]
+    face_streams_match = (
+        bool(face_records)
+        and len(face_records) == len(position_keys) == len(index_keys)
+        and sorted(face_keys) == sorted(position_keys) == sorted(index_keys)
+        and all(item["vertices"] > 0 and item["indices"] > 0 and item["indices"] % 3 == 0
+                for item in face_records)
+    )
+    weight_vertex_counts = []
+    for header_index, header in enumerate(weight_headers):
+        end = weight_headers[header_index + 1].start() if header_index + 1 < len(weight_headers) else len(importer_text)
+        next_model = re.search(r"^Too many models, stopping at 5\\.$|^Model: ", importer_text[header.end():end], re.MULTILINE)
+        block_end = header.end() + next_model.start() if next_model else end
+        block = importer_text[header.end():block_end]
+        weight_vertex_counts.append(len(re.findall(r"^Vertex:\\s*\\d+\\s+Weights:", block, re.MULTILINE)))
+    declared_weight_counts = [
+        int(value) for value in re.findall(r"^Skin Weights count:\\s*(\\d+)\\s*$", importer_text, re.MULTILINE)
+    ]
+    weight_map_counts_match = (
+        len(weight_vertex_counts) == len(declared_weight_counts)
+        and weight_vertex_counts == declared_weight_counts
     )
     import_line = re.search(r"^Importing:\s*(.+)$", importer_text, re.MULTILINE)
     imported_path = import_line.group(1).strip() if import_line else None
@@ -119,6 +155,8 @@ def build_viewer_import_evidence(
         "imported_dae_name_matches_input": imported_name_matches_dae,
         "skin_weights_present_for_every_model": skin_weights_present,
         "debug_geometry_dump_present": debug_geometry_dump_present,
+        "face_position_index_streams_consistent": face_streams_match,
+        "skin_weight_map_entries_match_dump": weight_map_counts_match,
         "no_fatal_importer_errors": no_fatal_importer_errors,
     }
     return {
@@ -138,6 +176,9 @@ def build_viewer_import_evidence(
         "skin_weights_counts": skin_weight_counts,
         "debug_position_sections": position_sections,
         "debug_weight_sections": weight_sections,
+        "debug_face_count": len(face_records),
+        "debug_face_records": face_records,
+        "debug_skin_weight_vertex_counts": weight_vertex_counts,
         "expected_debug_sections": expected_debug_sections,
         "debug_dump_truncated_at_five_models": debug_dump_truncated,
         "fatal_markers": fatal_matches,
