@@ -61,3 +61,29 @@ def test_load_target_synthetic_and_invalid(tmp_path: Path) -> None:
     empty_t.write_text("# empty\n", encoding="utf-8")
     with pytest.raises(AssetLoadError):
         load_target(empty_t, vertex_count=5)
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "0 0.1 0.2\\n",
+        "0 nan 0.0 0.0\\n",
+        "0 0.1 0.2 0.3\\n0 0.4 0.5 0.6\\n",
+    ],
+)
+def test_load_target_rejects_malformed_duplicate_and_nonfinite_entries(tmp_path: Path, contents: str) -> None:
+    from human2sl.logging_config import ValidationError
+
+    target = tmp_path / "invalid.target"
+    target.write_text(contents, encoding="utf-8")
+    with pytest.raises((AssetLoadError, ValidationError)):
+        load_target(target, vertex_count=4)
+
+
+def test_load_target_rejects_nonpositive_vertex_count(tmp_path: Path) -> None:
+    target = tmp_path / "valid.target"
+    target.write_text("0 0.1 0.2 0.3\\n", encoding="utf-8")
+    from human2sl.logging_config import ValidationError
+
+    with pytest.raises(ValidationError, match="vertex_count must be positive"):
+        load_target(target, vertex_count=0)
