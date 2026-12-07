@@ -28,7 +28,7 @@ def collada_image_files(dae_path: str | Path) -> list[Path]:
         parsed = urlsplit(value)
         if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
             raise ValueError(f"External or non-file COLLADA image reference is unsupported: {value}")
-        relative = Path(unquote(parsed.path.replace("\\\\", "/")))
+        relative = Path(unquote(parsed.path.replace("\\", "/")))
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError(f"COLLADA image reference escapes the export directory: {value}")
         target = (dae.parent / relative).resolve()
